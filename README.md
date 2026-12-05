@@ -30,3 +30,10 @@ Other than tabs, this browser ships with the following buttons:
 ## displaying content
 
 This project uses Chromium, through CEF's off-screen rendering, to display web pages. Each tab has its own browser instance. Only the active tab's browser is visible; the others are hidden so they stop drawing.
+
+Chromium renders each frame into one of a small pool of GPU buffers (dmabufs) and hands it over. GPUI imports each pool buffer once and draws the newest frame directly, so a page frame costs no copy. See `src/dmabuf.rs`.
+
+## measuring performance
+
+- `BROWSER_PROFILE=1 ./run.sh` prints once a second where the main thread's time went: CEF's work, frame imports and GPUI. It also shows how CEF schedules its work and how Chromium reuses its frame buffers.
+- `bench/probe.py` launches this browser or Chrome on a test page that idles, scrolls and idles again. It reports CPU, GPU time and memory per process, plus Hyprland and Xwayland. For example: `cargo build --release && bench/probe.py mine ours --fullscreen`, then `bench/probe.py chrome chrome --fullscreen` to compare.

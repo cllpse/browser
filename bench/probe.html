@@ -1,0 +1,54 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>probe: loading</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 900px; padding: 24px; background: #fafafa; }
+  .card { background: #fff; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.12); padding: 16px 20px; margin: 16px 0; }
+  .hero { height: 160px; border-radius: 8px; background: linear-gradient(135deg, #2563eb, #9333ea 60%, #f97316); }
+  h2 { margin: 12px 0 4px; }
+</style></head>
+<body>
+<script>
+  // Article-like content: text, rounded cards, shadows and gradients.
+  const words = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua".split(" ");
+  let html = "";
+  for (let i = 0; i < 400; i++) {
+    let p = ""; for (let j = 0; j < 90; j++) p += words[(i * 7 + j * 3) % words.length] + " ";
+    html += `<div class="card">${i % 3 === 0 ? '<div class="hero"></div>' : ''}<h2>Section ${i}</h2><p>${p}</p></div>`;
+  }
+  document.body.insertAdjacentHTML("beforeend", html);
+
+  // Phases, announced in the title for the probe script:
+  //   phase:idle (8 s) -> phase:scroll (SCROLL_S s, bouncing) -> result ... phase:idle2
+  const params = new URLSearchParams(location.search);
+  const SCROLL_S = +(params.get("scroll") || 10);
+  const STEP = +(params.get("step") || 8);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const frame = () => new Promise(r => requestAnimationFrame(r));
+  async function scrollFor(seconds) {
+    const iv = []; let last = performance.now(); const end = last + seconds * 1000; let dir = 1;
+    while (performance.now() < end) {
+      await frame();
+      const now = performance.now(); iv.push(now - last); last = now;
+      const max = document.documentElement.scrollHeight - innerHeight;
+      if (scrollY + STEP * dir > max || scrollY + STEP * dir < 0) dir = -dir;
+      window.scrollBy(0, STEP * dir);
+    }
+    iv.shift(); const s = [...iv].sort((a, b) => a - b);
+    const q = f => s[Math.min(s.length - 1, Math.floor(s.length * f))];
+    const med = q(0.5), avg = iv.reduce((a, b) => a + b) / iv.length;
+    const jank = iv.filter(x => x > med * 1.5).length;
+    return `fps=${(1000 / avg).toFixed(0)} p50=${med.toFixed(1)} p95=${q(0.95).toFixed(1)} p99=${q(0.99).toFixed(1)} max=${s[s.length - 1].toFixed(1)} jank=${jank}/${iv.length}`;
+  }
+  window.addEventListener("load", async () => {
+    if (params.has("static")) { document.title = "static page"; return; }
+    await sleep(1000);
+    document.title = "phase:idle";
+    await sleep(8000);
+    document.title = "phase:scroll";
+    const result = await scrollFor(SCROLL_S);
+    document.title = `result scroll[${result}]`;
+    await sleep(1500);
+    document.title = `phase:idle2 scroll[${result}]`;
+  });
+</script>
+</body></html>

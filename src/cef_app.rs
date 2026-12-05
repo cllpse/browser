@@ -22,6 +22,13 @@ static PUMP_REQUESTS: OnceLock<mpsc::UnboundedSender<i64>> = OnceLock::new();
 /// external-pump sample (cefclient).
 const MAX_PUMP_DELAY: Duration = Duration::from_millis(1000 / 30);
 
+/// CEF runs work for at most 10 ms per `do_message_loop_work` and doesn't
+/// ask for another call if work is left over (its scheduler believes a call
+/// is coming). A pump that ran about that long gets a quick follow-up, after
+/// GPUI had a turn.
+const LONG_PUMP: Duration = Duration::from_millis(8);
+const FOLLOW_UP: Duration = Duration::from_millis(1);
+
 wrap_browser_process_handler! {
     struct PumpScheduler;
 
@@ -137,6 +144,7 @@ pub fn start_pump(
                 futures::select! {
                     request = requests.next() => {
                         let Some(delay_ms) = request else { break };
+                        crate::profile::request(delay_ms);
                         let at = Instant::now() + Duration::from_millis(delay_ms.max(0) as u64);
                         due = Some(due.map_or(at, |due| due.min(at)));
                         continue;
@@ -144,9 +152,14 @@ pub fn start_pump(
                     _ = timer => {}
                 }
             }
-            due = None;
-            do_message_loop_work();
+            if let Some(due) = due {
+                crate::profile::lateness(due.elapsed());
+            }
+            let started = Instant::now();
+            crate::profile::measure(crate::profile::Counter::Pump, do_message_loop_work);
+            due = (started.elapsed() >= LONG_PUMP).then(|| Instant::now() + FOLLOW_UP);
             cx.update(after_work);
+            crate::profile::report();
         }
     })
     .detach();

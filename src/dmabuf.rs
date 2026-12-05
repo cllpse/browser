@@ -1,15 +1,25 @@
-//! Copies CEF's accelerated-paint dmabufs into a texture on GPUI's device.
+//! CEF's accelerated-paint frames (dmabufs) as textures on GPUI's device.
 //!
 //! Adapted from the `cef` crate's `osr_texture_import` (dmabuf.rs and
-//! vulkan.rs, MIT OR Apache-2.0), with two changes:
+//! vulkan.rs, MIT OR Apache-2.0), with these changes:
 //! - It resolves CEF's implicit buffer layout (`DRM_FORMAT_MOD_INVALID`,
 //!   reported on X11) into an explicit AMD modifier; see `resolve_modifier`.
 //!   Without this the right/bottom edge blocks show garbage.
-//! - It keeps one texture and copies in only the region CEF reports as
-//!   changed (`capture_update_rect`, relative to the previous frame, all of
-//!   which we receive), instead of copying every whole frame into a new
-//!   texture. Far less GPU work while a page is mostly static.
+//! - Chromium renders into a small pool of buffers (5 at 4K here) and reuses
+//!   a buffer only several frames after handing it to us (3 at the soonest,
+//!   measured with `BROWSER_PROFILE=1`). Each buffer is imported once
+//!   (recognized by its dmabuf inode), and GPUI draws the newest one directly
+//!   at the next vsync, without a copy. The buffers are implicitly
+//!   synchronized (GBM allocations on amdgpu): the kernel makes our draw wait
+//!   for Chromium's write to the buffer, and Chromium's next write wait for
+//!   our draw. So a draw always sees a complete frame, at worst a newer one
+//!   than announced.
+//! - `BROWSER_COPY_FRAMES=1` instead copies each frame (the region CEF
+//!   reports changed) into a texture of our own, so nothing depends on how
+//!   soon Chromium reuses buffers. That costs a full-frame GPU pass and a
+//!   frame-sized texture per browser.
 
+use crate::profile::{self, Counter};
 use ash::vk;
 use cef::{AcceleratedPaintInfo, sys::cef_color_type_t};
 use gpui_wgpu::wgpu::{self, hal::api::Vulkan};
@@ -21,17 +31,50 @@ const DRM_FORMAT_MOD_LINEAR: u64 = 0;
 const EXTERNAL_TEXTURE_STATE: wgpu::TextureUses =
     wgpu::TextureUses::COPY_SRC.union(wgpu::TextureUses::RESOURCE);
 
-/// The frame texture GPUI draws, updated in place.
+/// Chromium's pool holds a handful of buffers per browser; beyond this many,
+/// the least recently used import is dropped.
+const MAX_IMPORTS: usize = 8;
+
+/// Chromium reuses each pooled buffer every few frames, and now and then
+/// replaces one. An import unused for this many frames is dropped, so we don't
+/// keep a replaced buffer's memory alive.
+const STALE_AFTER_FRAMES: u64 = 30;
+
+/// Identifies one of Chromium's buffers, and how it's laid out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ImportKey {
+    /// The dmabuf's inode: unique per buffer while the buffer exists, which
+    /// our import ensures.
+    inode: (u64, u64),
+    offset: u64,
+    stride: u32,
+    modifier: u64,
+}
+
+struct Import {
+    key: ImportKey,
+    texture: wgpu::Texture,
+    last_used: u64,
+}
+
+/// Turns one browser's frames into textures GPUI can draw.
 pub struct FrameTexture {
     device: std::sync::Arc<wgpu::Device>,
     queue: std::sync::Arc<wgpu::Queue>,
-    target: Option<wgpu::Texture>,
+    /// Size and format of the current frames.
+    current: Option<(wgpu::Extent3d, wgpu::TextureFormat)>,
+    /// Chromium's buffers, imported. All have the current size and format.
+    imports: Vec<Import>,
+    frames: u64,
+    /// With `BROWSER_COPY_FRAMES=1`: our own copy of the frame.
+    copy_target: Option<wgpu::Texture>,
+    copy_frames: bool,
     /// Explicit modifier resolved for implicit-layout buffers, by
     /// (width, height, format).
     implicit_modifier: Option<((u32, u32, vk::Format), u64)>,
 }
 
-pub struct Copied {
+pub struct Frame {
     pub texture: wgpu::Texture,
     /// Visible part of the texture (width, height) from its top-left corner.
     pub content_size: (u32, u32),
@@ -42,17 +85,27 @@ impl FrameTexture {
         Self {
             device,
             queue,
-            target: None,
+            current: None,
+            imports: Vec::new(),
+            frames: 0,
+            copy_target: None,
+            copy_frames: std::env::var_os("BROWSER_COPY_FRAMES").is_some(),
             implicit_modifier: None,
         }
     }
 
-    /// Copies the updated part of CEF's frame into our texture.
+    /// Lets go of Chromium's buffers, so a hidden browser doesn't keep them
+    /// alive. They're imported again when frames resume.
+    pub fn release_imports(&mut self) {
+        self.imports.clear();
+    }
+
+    /// Makes CEF's new frame drawable.
     ///
     /// # Safety
     /// Call inside `on_accelerated_paint`, while CEF keeps `info` valid. CEF
     /// and GPUI must use the same GPU and Vulkan driver.
-    pub unsafe fn update(&mut self, info: &AcceleratedPaintInfo) -> Result<Copied, String> {
+    pub unsafe fn update(&mut self, info: &AcceleratedPaintInfo) -> Result<Frame, String> {
         let width = info.extra.coded_size.width.max(0) as u32;
         let height = info.extra.coded_size.height.max(0) as u32;
         if width == 0 || height == 0 || info.plane_count != 1 {
@@ -75,27 +128,47 @@ impl FrameTexture {
             height,
             depth_or_array_layers: 1,
         };
-
-        // Recreate our texture when the frame size or format changes; the
-        // new texture needs a full copy.
-        let fresh = !self
-            .target
-            .as_ref()
-            .is_some_and(|t| t.size() == size && t.format() == format.0);
-        if fresh {
-            self.target = Some(self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("CEF frame"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: format.0,
-                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            }));
+        // A new size or format means a new pool of buffers.
+        if self.current != Some((size, format.0)) {
+            self.current = Some((size, format.0));
+            self.imports.clear();
+            self.copy_target = None;
         }
-        let target = self.target.clone().expect("created above");
 
+        let visible = &info.extra.visible_rect;
+        let content_size = (
+            ((visible.x + visible.width).max(1) as u32).min(width),
+            ((visible.y + visible.height).max(1) as u32).min(height),
+        );
+        let source = profile::measure(Counter::Import, || unsafe {
+            self.imported(info, size, format)
+        })?;
+        if !self.copy_frames {
+            return Ok(Frame {
+                texture: source,
+                content_size,
+            });
+        }
+
+        // Copy mode. A new texture needs a full copy; after that, only the
+        // region that changed since the previous frame (all of which we
+        // received).
+        let fresh = self.copy_target.is_none();
+        let target = self
+            .copy_target
+            .get_or_insert_with(|| {
+                self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("CEF frame copy"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: format.0,
+                    usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+            })
+            .clone();
         let region = if fresh || info.extra.has_capture_update_rect == 0 {
             (0, 0, width, height)
         } else {
@@ -109,26 +182,60 @@ impl FrameTexture {
                 (r.height.max(0) as u32).min(height - y),
             )
         };
-
-        let visible = &info.extra.visible_rect;
-        let content_size = (
-            ((visible.x + visible.width).max(1) as u32).min(width),
-            ((visible.y + visible.height).max(1) as u32).min(height),
-        );
-        let copied_pixels = region.2 as u64 * region.3 as u64;
-        if copied_pixels > 0 {
-            let result = unsafe { self.import(info, size, format) }
-                .and_then(|source| unsafe { self.copy(&source, &target, region) });
-            if let Err(error) = result {
-                // Our texture missed this update; start over with a full copy.
-                self.target = None;
-                return Err(error);
-            }
+        if region.2 > 0
+            && region.3 > 0
+            && let Err(error) = unsafe { self.copy(&source, &target, region) }
+        {
+            // Our texture missed this update; start over with a full copy.
+            self.copy_target = None;
+            return Err(error);
         }
-        Ok(Copied {
+        Ok(Frame {
             texture: target,
             content_size,
         })
+    }
+
+    /// CEF's dmabuf as a wgpu texture, imported now or on an earlier frame.
+    unsafe fn imported(
+        &mut self,
+        info: &AcceleratedPaintInfo,
+        size: wgpu::Extent3d,
+        format: (wgpu::TextureFormat, vk::Format),
+    ) -> Result<wgpu::Texture, String> {
+        let plane = &info.planes[0];
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(plane.fd, &mut stat) } != 0 {
+            return Err(format!("fstat dmabuf: {}", std::io::Error::last_os_error()));
+        }
+        let key = ImportKey {
+            inode: (stat.st_dev, stat.st_ino),
+            offset: plane.offset,
+            stride: plane.stride,
+            modifier: info.modifier,
+        };
+        self.frames += 1;
+        let frames = self.frames;
+        self.imports
+            .retain(|import| frames - import.last_used <= STALE_AFTER_FRAMES);
+        let pool = self.imports.len();
+        if let Some(import) = self.imports.iter_mut().find(|import| import.key == key) {
+            profile::buffer_reuse(self.frames - import.last_used, pool);
+            import.last_used = self.frames;
+            return Ok(import.texture.clone());
+        }
+        let texture = unsafe { self.import(info, size, format) }?;
+        if self.imports.len() >= MAX_IMPORTS
+            && let Some(oldest) = (0..self.imports.len()).min_by_key(|&i| self.imports[i].last_used)
+        {
+            self.imports.swap_remove(oldest);
+        }
+        self.imports.push(Import {
+            key,
+            texture: texture.clone(),
+            last_used: self.frames,
+        });
+        Ok(texture)
     }
 
     /// Wraps CEF's dmabuf in a wgpu texture (no copy).
@@ -312,14 +419,15 @@ impl FrameTexture {
         Ok(modifier)
     }
 
-    /// Copies `region` (x, y, width, height) from the dmabuf to our texture,
-    /// and waits for the GPU: CEF may reuse the buffer once the callback ends.
+    /// Copies `region` (x, y, width, height) from the dmabuf to our texture.
+    /// Doesn't wait for the GPU; see the module docs.
     unsafe fn copy(
         &self,
         source: &wgpu::Texture,
         target: &wgpu::Texture,
         region: (u32, u32, u32, u32),
     ) -> Result<(), String> {
+        let submit_cpu = profile::thread_cpu();
         let (raw_device, local_family, foreign_family, image) = unsafe {
             let hal_device = self.device.as_hal::<Vulkan>().ok_or("not Vulkan")?;
             let hal_texture = source.as_hal::<Vulkan>().ok_or("not Vulkan")?;
@@ -378,13 +486,8 @@ impl FrameTexture {
             }),
         );
         let release = self.ownership_transfer(&raw_device, image, local_family, foreign_family, false)?;
-        let submission = self.queue.submit([acquire, encoder.finish(), release]);
-        self.device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            })
-            .map_err(|e| format!("wait for frame copy: {e}"))?;
+        self.queue.submit([acquire, encoder.finish(), release]);
+        profile::add(Counter::Submit, profile::thread_cpu().saturating_sub(submit_cpu));
         Ok(())
     }
 

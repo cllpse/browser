@@ -2,6 +2,10 @@
 //! one toolbar row with back/forward/reload, the tabs, and a new-tab button.
 //! The active tab is the smart search field; inactive tabs shrink toward
 //! their favicons. Each tab owns a `WebView`; only the active one is shown.
+//!
+//! `BrowserWindow` is the window's root: the toolbar above the active page.
+//! The toolbar (`Browser`, which also owns the tabs) is a cached view, so the
+//! page's frames (up to the display's refresh rate) don't rebuild it.
 
 use crate::webview::{WebView, WebViewEvent};
 use gpui_kit::{
@@ -73,6 +77,72 @@ impl Tab {
     }
 }
 
+pub struct BrowserWindow {
+    browser: Entity<Browser>,
+    _observe: Subscription,
+}
+
+impl BrowserWindow {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let browser = cx.new(|cx| Browser::new(window, cx));
+        // The active tab may have changed.
+        let observe = cx.observe(&browser, |_, _, cx| cx.notify());
+        Self {
+            browser,
+            _observe: observe,
+        }
+    }
+}
+
+/// An action handler that runs `f` on the browser.
+fn forward<A: Action>(
+    browser: &Entity<Browser>,
+    f: fn(&mut Browser, &mut Window, &mut Context<Browser>),
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    let browser = browser.downgrade();
+    move |_, window, cx| {
+        let _ = browser.update(cx, |browser, cx| f(browser, window, cx));
+    }
+}
+
+impl Render for BrowserWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let browser = &self.browser;
+        let page = browser.read(cx).active_view().cloned();
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .on_action(forward::<NewTab>(browser, |b, window, cx| b.open_tab(None, window, cx)))
+            .on_action(forward::<CloseTab>(browser, |b, window, cx| {
+                b.close_tab(b.active, window, cx)
+            }))
+            .on_action(forward::<FocusAddress>(browser, |b, window, cx| {
+                b.address.update(cx, |state, cx| state.focus(window, cx))
+            }))
+            .on_action(forward::<Reload>(browser, |b, _, cx| b.with_active_view(cx, WebView::reload)))
+            .on_action(forward::<GoBack>(browser, |b, _, cx| b.with_active_view(cx, WebView::go_back)))
+            .on_action(forward::<GoForward>(browser, |b, _, cx| {
+                b.with_active_view(cx, WebView::go_forward)
+            }))
+            .on_action(forward::<NextTab>(browser, |b, window, cx| {
+                let next = (b.active + 1) % b.tabs.len().max(1);
+                b.activate(next, window, cx)
+            }))
+            .on_action(forward::<PreviousTab>(browser, |b, window, cx| {
+                let len = b.tabs.len().max(1);
+                b.activate((b.active + len - 1) % len, window, cx)
+            }))
+            .on_action(|_: &ToggleFullscreen, window, _| window.toggle_fullscreen())
+            .child(
+                browser
+                    .clone()
+                    .cached(StyleRefinement::default().w_full().h(px(44.)).flex_none()),
+            )
+            .child(div().flex_1().min_h_0().when_some(page, |this, page| this.child(page)))
+    }
+}
+
+/// The tabs and the toolbar that shows them.
 pub struct Browser {
     tabs: Vec<Tab>,
     active: usize,
@@ -92,13 +162,20 @@ impl Browser {
             address,
             _subscriptions: subscriptions,
         };
-        // `browser <url or search>` opens that instead of the home page.
-        let start = std::env::args()
+        // `browser [url or search]...` opens a tab for each, the first one
+        // active, instead of the home page.
+        let mut start: Vec<String> = std::env::args()
             .skip(1)
-            .find(|arg| !arg.starts_with("--"))
+            .filter(|arg| !arg.starts_with("--"))
             .map(|arg| to_url(&arg))
-            .unwrap_or_else(|| HOME_URL.into());
-        browser.open_tab(Some(start), window, cx);
+            .collect();
+        if start.is_empty() {
+            start.push(HOME_URL.into());
+        }
+        for url in start {
+            browser.open_tab(Some(url), window, cx);
+        }
+        browser.activate(0, window, cx);
         browser
     }
 
@@ -117,11 +194,27 @@ impl Browser {
                 _subscription: None,
             },
         );
-        self.activate(ix, window, cx);
-        match url {
-            Some(url) => self.navigate(url, window, cx),
-            None => self.address.update(cx, |state, cx| state.focus(window, cx)),
+        // Create the page first, so activating focuses it directly. (Focusing
+        // the smart search field and then the page in one update leaves the
+        // field's caret blinking, which redraws the window twice a second.)
+        if let Some(url) = url {
+            self.create_view(ix, &url, window, cx);
         }
+        self.activate(ix, window, cx);
+    }
+
+    fn create_view(
+        &mut self,
+        ix: usize,
+        url: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<WebView> {
+        let view = cx.new(|cx| WebView::new(url, window, cx));
+        let tab = &mut self.tabs[ix];
+        tab._subscription = Some(cx.subscribe_in(&view, window, Self::on_webview_event));
+        tab.view = Some(view.clone());
+        view
     }
 
     fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -162,7 +255,7 @@ impl Browser {
     }
 
     fn navigate(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(self.active) else {
+        let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
         let view = match &tab.view {
@@ -170,12 +263,7 @@ impl Browser {
                 view.read(cx).load_url(&url);
                 view.clone()
             }
-            None => {
-                let view = cx.new(|cx| WebView::new(&url, window, cx));
-                tab._subscription = Some(cx.subscribe_in(&view, window, Self::on_webview_event));
-                tab.view = Some(view.clone());
-                view
-            }
+            None => self.create_view(self.active, &url, window, cx),
         };
         // Typing goes to the page from here on.
         window.focus(&view.read(cx).focus_handle(), cx);
@@ -336,9 +424,8 @@ impl Render for Browser {
             .unwrap_or_default();
         let tabs: Vec<_> = (0..self.tabs.len()).map(|ix| self.render_tab(ix, cx)).collect();
 
-        let toolbar = h_flex()
-            .h(px(44.))
-            .flex_none()
+        h_flex()
+            .size_full()
             .px_2()
             .gap_1()
             .bg(cx.theme().title_bar)
@@ -367,38 +454,6 @@ impl Render for Browser {
             .child(
                 nav_button("new-tab", IconName::Plus, "New tab")
                     .on_click(cx.listener(|this, _, window, cx| this.open_tab(None, window, cx))),
-            );
-
-        v_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.open_tab(None, window, cx)))
-            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                this.close_tab(this.active, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &FocusAddress, window, cx| {
-                this.address.update(cx, |state, cx| state.focus(window, cx))
-            }))
-            .on_action(cx.listener(|this, _: &Reload, _, cx| this.with_active_view(cx, WebView::reload)))
-            .on_action(cx.listener(|this, _: &GoBack, _, cx| this.with_active_view(cx, WebView::go_back)))
-            .on_action(
-                cx.listener(|this, _: &GoForward, _, cx| this.with_active_view(cx, WebView::go_forward)),
-            )
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
-                let next = (this.active + 1) % this.tabs.len().max(1);
-                this.activate(next, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
-                let len = this.tabs.len().max(1);
-                this.activate((this.active + len - 1) % len, window, cx)
-            }))
-            .on_action(|_: &ToggleFullscreen, window, _| window.toggle_fullscreen())
-            .child(toolbar)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .when_some(self.active_view().cloned(), |this, view| this.child(view)),
             )
     }
 }

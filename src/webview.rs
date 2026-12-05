@@ -170,6 +170,9 @@ impl WebView {
             return;
         }
         self.hidden = hidden;
+        if hidden {
+            self.state.borrow_mut().release_frame_buffers();
+        }
         if let Some(host) = self.host() {
             host.was_hidden(hidden as _);
             if !hidden {
@@ -322,6 +325,7 @@ impl Render for WebView {
             let _ = window.drop_image(image);
         }
         self.take_frame(window);
+        crate::profile::add(crate::profile::Counter::Render, Default::default());
 
         let image = if self.showing_gpu_frame {
             Some(self.placeholder.clone())

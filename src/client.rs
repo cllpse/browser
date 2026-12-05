@@ -60,6 +60,15 @@ pub struct State {
     pub new_frame: bool,
 }
 
+impl State {
+    /// Lets go of the browser's frame buffers while it's hidden.
+    pub fn release_frame_buffers(&mut self) {
+        if let Some(texture) = &mut self.frame_texture {
+            texture.release_imports();
+        }
+    }
+}
+
 pub type SharedState = StdRc<RefCell<State>>;
 
 /// A decoded favicon: straight-alpha BGRA pixels (what GPUI images use).
@@ -150,8 +159,8 @@ wrap_render_handler! {
             // SAFETY: inside on_accelerated_paint; CEF and GPUI share the GPU
             // and Vulkan driver.
             match unsafe { texture.update(info) } {
-                Ok(copied) => {
-                    state.frame = Some(PaintedFrame::Gpu(copied.texture, copied.content_size));
+                Ok(frame) => {
+                    state.frame = Some(PaintedFrame::Gpu(frame.texture, frame.content_size));
                     state.new_frame = true;
                 }
                 Err(error) => {
