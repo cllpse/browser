@@ -1,0 +1,15 @@
+[package]
+name = "browser"
+version = "0.1.0"
+edition = "2024"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# `unstable` enables tauri::WindowBuilder and child webviews (Window::add_child).
+tauri = { version = "2.12", features = ["unstable"] }
+tauri-plugin-gpui = "0.1"
+# Pinned: every crate in a GPUI app must share one GPUI version, and
+# tauri-plugin-gpui 0.1 pins gpui-pre =0.3.9, which gpui-kit 0.8.0 matches.
+gpui-kit = "=0.8.0"
