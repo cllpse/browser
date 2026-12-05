@@ -1,0 +1,198 @@
+diff -ruN /home/cllpse/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui-pre-wgpu-0.3.15/src/external_texture.rs patches/gpui-pre-wgpu/src/external_texture.rs
+--- gpui-pre-wgpu/src/external_texture.rs	1970-01-01 01:00:00.000000000 +0100
++++ gpui-pre-wgpu/src/external_texture.rs	2026-12-05 13:15:20.385255497 +0100
+@@ -0,0 +1,124 @@
++//! Spike patch (not upstream): draw app-owned GPU textures through GPUI's
++//! normal image path, without copying them through the CPU.
++//!
++//! The app registers a texture under the [`ImageId`] of a placeholder
++//! `RenderImage` and paints that placeholder as usual (`window.paint_image`
++//! or `img()`). For a registered id, the atlas skips uploading the
++//! placeholder's pixels and hands out a tile that covers the registered
++//! texture. Registering a new texture under the same id bumps a generation
++//! counter, so the renderer rebuilds its bind group on the next frame.
++
++use gpui::{
++    AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, ImageId, Point, Size,
++    TileId,
++};
++use parking_lot::Mutex;
++use std::{
++    collections::HashMap,
++    sync::{Arc, LazyLock},
++};
++
++/// Atlas texture indices at or above this value refer to external textures.
++/// Regular atlas textures are numbered from 0, so the ranges never meet.
++pub(crate) const EXTERNAL_INDEX_BASE: u32 = 0x8000_0000;
++
++struct Entry {
++    index: u32,
++    view: wgpu::TextureView,
++    content_size: Size<DevicePixels>,
++    generation: u64,
++    // Keeps the texture alive while it is registered.
++    _texture: wgpu::Texture,
++}
++
++#[derive(Default)]
++struct Registry {
++    gpu: Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>)>,
++    entries: HashMap<ImageId, Entry>,
++    next_index: u32,
++    next_generation: u64,
++}
++
++static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Default::default);
++
++/// The device and queue GPUI renders with. Textures passed to [`set`] must
++/// be created on this device. `None` until the first window has a renderer.
++pub fn device() -> Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>)> {
++    REGISTRY.lock().gpu.clone()
++}
++
++/// Shows `texture` wherever the image `id` is painted, from the next frame
++/// on. `content_size` is the part of the texture to show, measured from its
++/// top-left corner (CEF pads some frames beyond their visible size).
++pub fn set(id: ImageId, texture: wgpu::Texture, content_size: (u32, u32)) {
++    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
++    let content_size = Size {
++        width: DevicePixels(content_size.0.min(texture.width()) as i32),
++        height: DevicePixels(content_size.1.min(texture.height()) as i32),
++    };
++    let mut registry = REGISTRY.lock();
++    let generation = registry.next_generation;
++    registry.next_generation += 1;
++    let index = match registry.entries.get(&id) {
++        Some(entry) => entry.index,
++        None => {
++            let index = EXTERNAL_INDEX_BASE + registry.next_index;
++            registry.next_index += 1;
++            index
++        }
++    };
++    registry.entries.insert(
++        id,
++        Entry {
++            index,
++            view,
++            content_size,
++            generation,
++            _texture: texture,
++        },
++    );
++}
++
++/// Stops showing a texture for `id`.
++pub fn remove(id: ImageId) {
++    REGISTRY.lock().entries.remove(&id);
++}
++
++pub(crate) fn set_device(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) {
++    let mut registry = REGISTRY.lock();
++    let same = registry
++        .gpu
++        .as_ref()
++        .is_some_and(|(current, _)| Arc::ptr_eq(current, &device));
++    if !same {
++        // Textures from another (for example lost) device can't be drawn.
++        registry.entries.clear();
++        registry.gpu = Some((device, queue));
++    }
++}
++
++pub(crate) fn tile(id: ImageId) -> Option<AtlasTile> {
++    let registry = REGISTRY.lock();
++    let entry = registry.entries.get(&id)?;
++    Some(AtlasTile {
++        texture_id: AtlasTextureId {
++            index: entry.index,
++            kind: AtlasTextureKind::Polychrome,
++        },
++        tile_id: TileId(0),
++        padding: 0,
++        bounds: Bounds {
++            origin: Point::default(),
++            size: entry.content_size,
++        },
++    })
++}
++
++pub(crate) fn view(id: AtlasTextureId) -> Option<(wgpu::TextureView, u64)> {
++    let registry = REGISTRY.lock();
++    registry
++        .entries
++        .values()
++        .find(|entry| entry.index == id.index)
++        .map(|entry| (entry.view.clone(), entry.generation))
++}
+diff -ruN /home/cllpse/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui-pre-wgpu-0.3.15/src/gpui_wgpu.rs patches/gpui-pre-wgpu/src/gpui_wgpu.rs
+--- gpui-pre-wgpu/src/gpui_wgpu.rs	2006-07-24 03:21:28.000000000 +0200
++++ gpui-pre-wgpu/src/gpui_wgpu.rs	2026-12-05 13:15:20.470301035 +0100
+@@ -1,4 +1,5 @@
+ mod cosmic_text_system;
++pub mod external_texture;
+ mod wgpu_atlas;
+ mod wgpu_context;
+ mod wgpu_renderer;
+diff -ruN /home/cllpse/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui-pre-wgpu-0.3.15/src/wgpu_atlas.rs patches/gpui-pre-wgpu/src/wgpu_atlas.rs
+--- gpui-pre-wgpu/src/wgpu_atlas.rs	2006-07-24 03:21:28.000000000 +0200
++++ gpui-pre-wgpu/src/wgpu_atlas.rs	2026-12-05 13:15:20.472319527 +0100
+@@ -52,6 +52,7 @@
+         color_texture_format: wgpu::TextureFormat,
+     ) -> Self {
+         let max_texture_size = device.limits().max_texture_dimension_2d;
++        crate::external_texture::set_device(device.clone(), queue.clone());
+         WgpuAtlas(Mutex::new(AtlasState::new(WgpuAtlasTextures {
+             device,
+             queue,
+@@ -81,6 +82,10 @@
+     /// replays a paint from before the image was dropped, so callers must skip
+     /// those sprites rather than assume the texture exists.
+     pub fn get_texture_info(&self, id: AtlasTextureId) -> Option<WgpuTextureInfo> {
++        if id.index >= crate::external_texture::EXTERNAL_INDEX_BASE {
++            let (view, generation) = crate::external_texture::view(id)?;
++            return Some(WgpuTextureInfo { view, generation });
++        }
+         let lock = self.0.lock();
+         let texture = lock.backend.storage.get(id)?;
+         Some(WgpuTextureInfo {
+@@ -101,6 +106,7 @@
+     /// Handles device lost by clearing all textures and cached tiles.
+     /// The atlas will lazily recreate textures as needed on subsequent frames.
+     pub fn handle_device_lost(&self, context: &WgpuContext) {
++        crate::external_texture::set_device(context.device.clone(), context.queue.clone());
+         self.0.lock().clear(|textures| {
+             textures.device = context.device.clone();
+             textures.queue = context.queue.clone();
+@@ -117,6 +123,11 @@
+         key: AtlasKey,
+         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
+     ) -> Result<Option<AtlasTile>> {
++        if let AtlasKey::Image(params) = &key
++            && let Some(tile) = crate::external_texture::tile(params.image_id)
++        {
++            return Ok(Some(tile));
++        }
+         self.0.lock().get_or_insert_with(key, build)
+     }
+ 
+diff -ruN /home/cllpse/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui-pre-wgpu-0.3.15/src/wgpu_context.rs patches/gpui-pre-wgpu/src/wgpu_context.rs
+--- gpui-pre-wgpu/src/wgpu_context.rs	2006-07-24 03:21:28.000000000 +0200
++++ gpui-pre-wgpu/src/wgpu_context.rs	2026-12-05 13:15:20.470521949 +0100
+@@ -452,6 +452,15 @@
+             );
+         }
+ 
++        // Spike patch: let apps import dmabufs (e.g. CEF frames) into this device.
++        #[cfg(not(target_family = "wasm"))]
++        if adapter
++            .features()
++            .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
++        {
++            required_features |= wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
++        }
++
+         let color_atlas_texture_format = Self::select_color_texture_format(adapter)?;
+         let base_limits = if Self::requires_texture_instance_data(adapter) {
+             wgpu::Limits::downlevel_webgl2_defaults()
