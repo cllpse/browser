@@ -1,6 +1,8 @@
 # browser
 
-This project is a simple browser written in TAURI using GPUI and GPUI Kit.
+This project is a simple browser written in Rust using GPUI and GPUI Kit, with Chromium (CEF) displaying web pages. It runs natively on Wayland.
+
+Build and run it with `./run.sh [url or search]`.
 
 
 ## browser chrome
@@ -27,4 +29,4 @@ Other than tabs, this browser ships with the following buttons:
 
 ## displaying content
 
-This project aims to use the system web-view to display web pages. Each tab has an associated web-view. Only one instance of a web-view is visible according to the active tab.
+This project uses Chromium, through CEF's off-screen rendering, to display web pages. Each tab has its own browser instance. Only the active tab's browser is visible; the others are hidden so they stop drawing.
