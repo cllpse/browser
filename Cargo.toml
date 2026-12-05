@@ -17,8 +17,15 @@ futures = "0.3"
 image = { version = "0.25", default-features = false }
 libc = "0.2"
 url = "2"
+# A Wayland subsurface for the page, on GPUI's own Wayland connection
+# (src/subsurface.rs). Same versions and backend (libwayland) as GPUI's.
+raw-window-handle = "0.6"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
 
-# GPUI's Linux renderer can't draw external GPU textures. This copy adds
-# that; patches/gpui-pre-wgpu.diff shows the change.
+# GPUI's Linux renderer can't draw external GPU textures, or say when
+# something is drawn over one. This copy adds both;
+# patches/gpui-pre-wgpu.diff shows the change.
 [patch.crates-io]
 gpui-pre-wgpu = { path = "patches/gpui-pre-wgpu" }

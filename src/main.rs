@@ -9,7 +9,9 @@
 //!   BROWSER_CEF_SWITCHES=".." extra Chromium switches
 //!   BROWSER_COPY_FRAMES=1     copy each GPU frame instead of drawing
 //!                             Chromium's buffer directly (see dmabuf.rs)
-//!   BROWSER_DEBUG=1           log how GPU frames are imported
+//!   BROWSER_NO_SUBSURFACE=1   draw pages through GPUI instead of handing
+//!                             frames to the compositor (see subsurface.rs)
+//!   BROWSER_DEBUG=1           log how GPU frames are imported and shown
 //!   BROWSER_PROFILE=1         print main-thread timing once a second
 
 mod browser;
@@ -18,6 +20,7 @@ mod client;
 mod dmabuf;
 mod keys;
 mod profile;
+mod subsurface;
 mod webview;
 
 use gpui_kit::*;

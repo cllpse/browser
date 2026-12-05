@@ -1,18 +1,28 @@
 //! A Chromium browser (CEF off-screen rendering) as a GPUI view.
 //!
-//! Frames normally arrive as GPU textures (see `dmabuf.rs`) and are drawn
-//! through the patched GPUI renderer's external texture registry: the view
-//! paints a 1x1 placeholder image, and the renderer substitutes the texture
-//! registered under the placeholder's id. With `BROWSER_CPU_FRAMES=1`,
-//! frames come as BGRA pixels instead and are drawn as ordinary images.
+//! Frames normally arrive as GPU buffers. On Wayland they go straight to the
+//! compositor, in a subsurface over the view (see `subsurface.rs`), and GPUI
+//! doesn't redraw for them. GPUI still paints the page, as a fallback, while
+//! something covers it or without a subsurface: frames become textures (see
+//! `dmabuf.rs`) drawn through the patched GPUI renderer's external texture
+//! registry. The view paints a 1x1 placeholder image, and the renderer
+//! substitutes the texture registered under the placeholder's id. With
+//! `BROWSER_CPU_FRAMES=1`, frames come as BGRA pixels instead and are drawn
+//! as ordinary images.
 
 use crate::{
-    client::{self, PaintedFrame, SharedState},
+    client::{self, PaintedFrame, SharedState, State},
     keys,
+    subsurface::PageSurface,
 };
 use cef::{ImplBrowser as _, ImplBrowserHost as _, ImplFrame as _};
 use gpui_kit::*;
-use std::sync::Arc;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Weak,
+    sync::Arc,
+};
 
 pub enum WebViewEvent {
     /// URL, title, favicon or loading state changed.
@@ -43,6 +53,23 @@ pub struct WebView {
 
 impl EventEmitter<WebViewEvent> for WebView {}
 
+thread_local! {
+    /// Each view's state, by the id of the image it paints the page with.
+    static PAGES: RefCell<HashMap<ImageId, Weak<RefCell<State>>>> = RefCell::default();
+}
+
+/// GPUI's renderer reports that it draws something over a page (or stopped):
+/// GPUI draws the page meanwhile, instead of its subsurface.
+fn on_occlusion_change(id: ImageId, covered: bool) {
+    let state = PAGES.with_borrow(|pages| pages.get(&id).and_then(Weak::upgrade));
+    if let Some(state) = state
+        && let Ok(mut state) = state.try_borrow_mut()
+        && let Some(page) = &mut state.page
+    {
+        page.set_covered(covered);
+    }
+}
+
 /// Live web views, refreshed after every CEF pump (see `flush_all`).
 #[derive(Default)]
 struct WebViews(Vec<WeakEntity<WebView>>);
@@ -66,6 +93,9 @@ impl WebView {
             .unwrap_or(60)
             .clamp(30, 240);
         let shared_texture = std::env::var_os("BROWSER_CPU_FRAMES").is_none();
+        state.borrow_mut().page_wanted = shared_texture
+            && std::env::var_os("BROWSER_NO_SUBSURFACE").is_none()
+            && std::env::var_os("BROWSER_COPY_FRAMES").is_none();
         let browser = client::create_browser(state.clone(), url, frame_rate, shared_texture);
 
         let focus = cx.focus_handle();
@@ -84,13 +114,17 @@ impl WebView {
         let this = cx.entity().downgrade();
         cx.default_global::<WebViews>().0.push(this);
 
+        let placeholder = Arc::new(RenderImage::new(vec![image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]));
+        gpui_wgpu::external_texture::on_occlusion_change(on_occlusion_change);
+        PAGES.with_borrow_mut(|pages| pages.insert(placeholder.id, std::rc::Rc::downgrade(&state)));
+
         Self {
             state,
             browser,
             focus,
-            placeholder: Arc::new(RenderImage::new(vec![image::Frame::new(
-                image::RgbaImage::new(1, 1),
-            )])),
+            placeholder,
             cpu_image: None,
             showing_gpu_frame: false,
             favicon: None,
@@ -170,8 +204,14 @@ impl WebView {
             return;
         }
         self.hidden = hidden;
-        if hidden {
-            self.state.borrow_mut().release_frame_buffers();
+        {
+            let mut state = self.state.borrow_mut();
+            if hidden {
+                state.release_frame_buffers();
+            }
+            if let Some(page) = &mut state.page {
+                page.set_visible(!hidden);
+            }
         }
         if let Some(host) = self.host() {
             host.was_hidden(hidden as _);
@@ -315,6 +355,10 @@ impl WebView {
 impl Drop for WebView {
     fn drop(&mut self) {
         gpui_wgpu::external_texture::remove(self.placeholder.id);
+        PAGES.with_borrow_mut(|pages| pages.remove(&self.placeholder.id));
+        // CEF's handlers keep the state until the browser has closed; the
+        // page must disappear now.
+        self.state.borrow_mut().page = None;
         self.close();
     }
 }
@@ -359,6 +403,23 @@ impl Render for WebView {
                             let rescaled = state.scale != scale;
                             state.view_size = view_size;
                             state.scale = scale;
+                            if state.page_wanted && state.page.is_none() {
+                                match PageSurface::new(window) {
+                                    Ok(page) => state.page = page,
+                                    Err(error) => {
+                                        state.page_wanted = false;
+                                        eprintln!("browser: GPUI draws pages itself: {error}");
+                                    }
+                                }
+                            }
+                            let origin = state.origin;
+                            if let Some(page) = &mut state.page {
+                                page.set_view(
+                                    origin,
+                                    (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+                                    scale,
+                                );
+                            }
                             (resized, rescaled)
                         };
                         if let Some(host) = &host {

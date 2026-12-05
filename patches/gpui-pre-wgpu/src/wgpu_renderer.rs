@@ -1106,6 +1106,7 @@ impl WgpuRenderer {
         let RendererState::Ready { surface, core } = &mut self.state else {
             return false;
         };
+        crate::external_texture::update_occlusion(scene);
 
         if let Some(error) = self.last_surface_error.take().or_else(|| {
             self.device_errors

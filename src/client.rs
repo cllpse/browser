@@ -6,7 +6,10 @@
 //! so state is shared through `Rc<RefCell>`. Never hold a borrow of it
 //! across a CEF call, because CEF may call back into a handler synchronously.
 
-use crate::dmabuf::FrameTexture;
+use crate::{
+    dmabuf::FrameTexture,
+    subsurface::{self, PageSurface},
+};
 use cef::{rc::Rc as _, *};
 use gpui_wgpu::wgpu;
 use std::{
@@ -40,6 +43,11 @@ pub struct State {
     pub frame: Option<PaintedFrame>,
     frame_texture: Option<FrameTexture>,
     import_error_logged: bool,
+    /// Shows GPU frames over the view, so GPUI needn't draw them (see
+    /// `subsurface.rs`); created by the view once it's on screen.
+    pub page: Option<PageSurface>,
+    /// Whether to use `page` (cleared if it can't be created).
+    pub page_wanted: bool,
 
     pub url: String,
     pub title: String,
@@ -160,8 +168,26 @@ wrap_render_handler! {
             // and Vulkan driver.
             match unsafe { texture.update(info) } {
                 Ok(frame) => {
+                    let shown = state.page.as_mut().is_some_and(|page| {
+                        let plane = &info.planes[0];
+                        let update = &info.extra.capture_update_rect;
+                        page.present(&subsurface::Frame {
+                            key: frame.key,
+                            // SAFETY: CEF keeps the fd open during this call.
+                            fd: unsafe { std::os::fd::BorrowedFd::borrow_raw(plane.fd) },
+                            offset: plane.offset as u32,
+                            stride: plane.stride,
+                            modifier: frame.modifier,
+                            format: frame.drm_format,
+                            size: frame.size,
+                            content: frame.content_size,
+                            damage: (info.extra.has_capture_update_rect != 0)
+                                .then_some((update.x, update.y, update.width, update.height)),
+                        })
+                    });
+                    // Kept either way: GPUI draws it if the page gets covered.
                     state.frame = Some(PaintedFrame::Gpu(frame.texture, frame.content_size));
-                    state.new_frame = true;
+                    state.new_frame = !shown;
                 }
                 Err(error) => {
                     if !state.import_error_logged {

@@ -31,7 +31,9 @@ Other than tabs, this browser ships with the following buttons:
 
 This project uses Chromium, through CEF's off-screen rendering, to display web pages. Each tab has its own browser instance. Only the active tab's browser is visible; the others are hidden so they stop drawing.
 
-Chromium renders each frame into one of a small pool of GPU buffers (dmabufs) and hands it over. GPUI imports each pool buffer once and draws the newest frame directly, so a page frame costs no copy. See `src/dmabuf.rs`.
+Chromium renders each frame into one of a small pool of GPU buffers (dmabufs) and hands it over. Each buffer goes to the compositor once, and the page is shown in a Wayland subsurface over the page area. A new frame is just an attach and commit, so neither GPUI nor the CPU does any per-frame work for it. See `src/subsurface.rs`.
+
+GPUI draws the page itself while something it draws (a tooltip, for example) covers the page, or when subsurfaces aren't available. Its renderer patch reports when that happens. It imports each pool buffer once and draws the newest frame directly, with no copy. See `src/dmabuf.rs`.
 
 ## measuring performance
 

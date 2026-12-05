@@ -41,8 +41,8 @@ const MAX_IMPORTS: usize = 8;
 const STALE_AFTER_FRAMES: u64 = 30;
 
 /// Identifies one of Chromium's buffers, and how it's laid out.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct ImportKey {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ImportKey {
     /// The dmabuf's inode: unique per buffer while the buffer exists, which
     /// our import ensures.
     inode: (u64, u64),
@@ -54,6 +54,8 @@ struct ImportKey {
 struct Import {
     key: ImportKey,
     texture: wgpu::Texture,
+    /// The explicit modifier it was imported with.
+    modifier: u64,
     last_used: u64,
 }
 
@@ -78,6 +80,12 @@ pub struct Frame {
     pub texture: wgpu::Texture,
     /// Visible part of the texture (width, height) from its top-left corner.
     pub content_size: (u32, u32),
+    /// Chromium's buffer the frame is in, its size, its explicit modifier
+    /// and its DRM format (opaque variant), for showing it elsewhere.
+    pub key: ImportKey,
+    pub size: (u32, u32),
+    pub modifier: u64,
+    pub drm_format: u32,
 }
 
 impl FrameTexture {
@@ -140,14 +148,23 @@ impl FrameTexture {
             ((visible.x + visible.width).max(1) as u32).min(width),
             ((visible.y + visible.height).max(1) as u32).min(height),
         );
-        let source = profile::measure(Counter::Import, || unsafe {
+        let (source, key, modifier) = profile::measure(Counter::Import, || unsafe {
             self.imported(info, size, format)
         })?;
+        let drm_format = match format.0 {
+            wgpu::TextureFormat::Rgba8Unorm => crate::subsurface::DRM_FORMAT_XBGR8888,
+            _ => crate::subsurface::DRM_FORMAT_XRGB8888,
+        };
+        let frame = |texture| Frame {
+            texture,
+            content_size,
+            key,
+            size: (width, height),
+            modifier,
+            drm_format,
+        };
         if !self.copy_frames {
-            return Ok(Frame {
-                texture: source,
-                content_size,
-            });
+            return Ok(frame(source));
         }
 
         // Copy mode. A new texture needs a full copy; after that, only the
@@ -190,19 +207,17 @@ impl FrameTexture {
             self.copy_target = None;
             return Err(error);
         }
-        Ok(Frame {
-            texture: target,
-            content_size,
-        })
+        Ok(frame(target))
     }
 
-    /// CEF's dmabuf as a wgpu texture, imported now or on an earlier frame.
+    /// CEF's dmabuf as a wgpu texture, imported now or on an earlier frame,
+    /// with its key and explicit modifier.
     unsafe fn imported(
         &mut self,
         info: &AcceleratedPaintInfo,
         size: wgpu::Extent3d,
         format: (wgpu::TextureFormat, vk::Format),
-    ) -> Result<wgpu::Texture, String> {
+    ) -> Result<(wgpu::Texture, ImportKey, u64), String> {
         let plane = &info.planes[0];
         let mut stat: libc::stat = unsafe { std::mem::zeroed() };
         if unsafe { libc::fstat(plane.fd, &mut stat) } != 0 {
@@ -222,9 +237,10 @@ impl FrameTexture {
         if let Some(import) = self.imports.iter_mut().find(|import| import.key == key) {
             profile::buffer_reuse(self.frames - import.last_used, pool);
             import.last_used = self.frames;
-            return Ok(import.texture.clone());
+            return Ok((import.texture.clone(), key, import.modifier));
         }
-        let texture = unsafe { self.import(info, size, format) }?;
+        let modifier = self.resolve_modifier(info, (size.width, size.height, format.1))?;
+        let texture = unsafe { self.import(info, size, format, modifier) }?;
         if self.imports.len() >= MAX_IMPORTS
             && let Some(oldest) = (0..self.imports.len()).min_by_key(|&i| self.imports[i].last_used)
         {
@@ -233,9 +249,10 @@ impl FrameTexture {
         self.imports.push(Import {
             key,
             texture: texture.clone(),
+            modifier,
             last_used: self.frames,
         });
-        Ok(texture)
+        Ok((texture, key, modifier))
     }
 
     /// Wraps CEF's dmabuf in a wgpu texture (no copy).
@@ -244,9 +261,9 @@ impl FrameTexture {
         info: &AcceleratedPaintInfo,
         size: wgpu::Extent3d,
         format: (wgpu::TextureFormat, vk::Format),
+        modifier: u64,
     ) -> Result<wgpu::Texture, String> {
         let plane = &info.planes[0];
-        let modifier = self.resolve_modifier(info, (size.width, size.height, format.1))?;
         let hal_texture = {
             let hal_device = unsafe { self.device.as_hal::<Vulkan>() }
                 .ok_or("GPUI's device is not using Vulkan")?;

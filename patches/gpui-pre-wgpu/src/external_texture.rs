@@ -7,10 +7,15 @@
 //! placeholder's pixels and hands out a tile that covers the registered
 //! texture. Registering a new texture under the same id bumps a generation
 //! counter, so the renderer rebuilds its bind group on the next frame.
+//!
+//! An app that also shows a texture's content another way, above the window
+//! (a Wayland subsurface, say), can learn from [`on_occlusion_change`] when
+//! GPUI draws something over the texture (a tooltip), and let GPUI draw the
+//! texture meanwhile.
 
 use gpui::{
-    AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, ImageId, Point, Size,
-    TileId,
+    AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, DevicePixels, DrawOrder,
+    ImageId, Point, PrimitiveBatch, ScaledPixels, Scene, Size, TileId,
 };
 use parking_lot::Mutex;
 use std::{
@@ -27,6 +32,8 @@ struct Entry {
     view: wgpu::TextureView,
     content_size: Size<DevicePixels>,
     generation: u64,
+    /// Whether the last drawn frame drew something over the texture.
+    covered: bool,
     // Keeps the texture alive while it is registered.
     _texture: wgpu::Texture,
 }
@@ -37,6 +44,7 @@ struct Registry {
     entries: HashMap<ImageId, Entry>,
     next_index: u32,
     next_generation: u64,
+    occlusion_hook: Option<fn(ImageId, bool)>,
 }
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Default::default);
@@ -59,12 +67,12 @@ pub fn set(id: ImageId, texture: wgpu::Texture, content_size: (u32, u32)) {
     let mut registry = REGISTRY.lock();
     let generation = registry.next_generation;
     registry.next_generation += 1;
-    let index = match registry.entries.get(&id) {
-        Some(entry) => entry.index,
+    let (index, covered) = match registry.entries.get(&id) {
+        Some(entry) => (entry.index, entry.covered),
         None => {
             let index = EXTERNAL_INDEX_BASE + registry.next_index;
             registry.next_index += 1;
-            index
+            (index, false)
         }
     };
     registry.entries.insert(
@@ -74,6 +82,7 @@ pub fn set(id: ImageId, texture: wgpu::Texture, content_size: (u32, u32)) {
             view,
             content_size,
             generation,
+            covered,
             _texture: texture,
         },
     );
@@ -121,4 +130,114 @@ pub(crate) fn view(id: AtlasTextureId) -> Option<(wgpu::TextureView, u64)> {
         .values()
         .find(|entry| entry.index == id.index)
         .map(|entry| (entry.view.clone(), entry.generation))
+}
+
+/// Calls `hook(id, covered)` when a frame that draws the texture for `id`
+/// starts or stops drawing something over it, such as a tooltip. Called
+/// while rendering, just before that frame is presented, on the thread that
+/// renders the window.
+pub fn on_occlusion_change(hook: fn(ImageId, bool)) {
+    REGISTRY.lock().occlusion_hook = Some(hook);
+}
+
+/// Checks, for each external texture `scene` draws, whether anything is
+/// drawn over it, and reports changes to the occlusion hook.
+pub(crate) fn update_occlusion(scene: &Scene) {
+    let mut changes = Vec::new();
+    let hook = {
+        let mut registry = REGISTRY.lock();
+        let Some(hook) = registry.occlusion_hook else {
+            return;
+        };
+        for (ix, sprite) in scene.polychrome_sprites.iter().enumerate() {
+            let index = sprite.tile.texture_id.index;
+            if index < EXTERNAL_INDEX_BASE {
+                continue;
+            }
+            let Some(shown) = visible(sprite.bounds, &sprite.content_mask) else {
+                continue;
+            };
+            let covered = covered_after(scene, ix, sprite.order, shown);
+            if let Some((id, entry)) = registry
+                .entries
+                .iter_mut()
+                .find(|(_, entry)| entry.index == index)
+                && entry.covered != covered
+            {
+                entry.covered = covered;
+                changes.push((*id, covered));
+            }
+        }
+        hook
+    };
+    for (id, covered) in changes {
+        hook(id, covered);
+    }
+}
+
+fn visible(
+    bounds: Bounds<ScaledPixels>,
+    mask: &ContentMask<ScaledPixels>,
+) -> Option<Bounds<ScaledPixels>> {
+    let bounds = bounds.intersect(&mask.bounds);
+    (!bounds.is_empty()).then_some(bounds)
+}
+
+/// Whether anything drawn after polychrome sprite `sprite_ix` (of draw
+/// order `order`) overlaps `target`.
+fn covered_after(
+    scene: &Scene,
+    sprite_ix: usize,
+    order: DrawOrder,
+    target: Bounds<ScaledPixels>,
+) -> bool {
+    let over =
+        |other: DrawOrder, bounds: Bounds<ScaledPixels>, mask: &ContentMask<ScaledPixels>| {
+            other > order && visible(bounds, mask).is_some_and(|b| b.intersects(&target))
+        };
+    scene
+        .shadows
+        .iter()
+        .any(|p| over(p.order, p.bounds, &p.content_mask))
+        || scene
+            .quads
+            .iter()
+            .any(|p| over(p.order, p.bounds, &p.content_mask))
+        || scene
+            .underlines
+            .iter()
+            .any(|p| over(p.order, p.bounds, &p.content_mask))
+        || scene
+            .monochrome_sprites
+            .iter()
+            .any(|p| over(p.order, p.bounds, &p.content_mask))
+        || scene
+            .subpixel_sprites
+            .iter()
+            .any(|p| over(p.order, p.bounds, &p.content_mask))
+        || scene
+            .polychrome_sprites
+            .iter()
+            .any(|p| over(p.order, p.bounds, &p.content_mask))
+        || scene
+            .surfaces
+            .iter()
+            .any(|p| over(p.order, p.bounds, &p.content_mask))
+        || (!scene.paths.is_empty() && paths_after(scene, sprite_ix))
+}
+
+/// Paths don't expose their bounds, so any path batch drawn after the
+/// sprite counts as covering it.
+fn paths_after(scene: &Scene, sprite_ix: usize) -> bool {
+    let mut seen = false;
+    for batch in scene.batches() {
+        match batch {
+            PrimitiveBatch::PolychromeSprites { range, .. } if range.contains(&sprite_ix) => {
+                seen = true
+            }
+            PrimitiveBatch::Paths(_) if seen => return true,
+            _ => {}
+        }
+    }
+    false
 }

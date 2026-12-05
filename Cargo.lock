@@ -817,7 +817,11 @@ dependencies = [
  "gpui-pre-wgpu",
  "image",
  "libc",
+ "raw-window-handle",
  "url",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]

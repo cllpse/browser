@@ -24,9 +24,11 @@ pub enum Counter {
     Submit,
     /// Web view renders (count only).
     Render,
+    /// Frames shown through the page's subsurface (count only).
+    Present,
 }
 
-const COUNTERS: usize = 4;
+const COUNTERS: usize = 5;
 
 struct Stats {
     since: Instant,
@@ -142,13 +144,14 @@ pub fn report() {
         let total = (thread_cpu() - s.cpu_at_start).as_secs_f64() * 1000. / secs;
         let pump = ms(Counter::Pump);
         eprintln!(
-            "profile: main thread {total:5.1} ms/s = cef pump {pump:5.1} (import {:4.1}, copy submit {:4.1}) + other/gpui {:5.1} | pumps {} paints {} renders {}",
+            "profile: main thread {total:5.1} ms/s = cef pump {pump:5.1} (import {:4.1}, copy submit {:4.1}) + other/gpui {:5.1} | pumps {} paints {} renders {} subsurface {}",
             ms(Counter::Import),
             ms(Counter::Submit),
             total - pump,
             count(Counter::Pump),
             count(Counter::Import),
             count(Counter::Render),
+            count(Counter::Present),
         );
         let delayed = s.requests - s.immediate_requests;
         eprintln!(
