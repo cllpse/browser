@@ -1,0 +1,4 @@
+[env]
+# Where the `cef` crate finds (or downloads) the CEF runtime, ~1.6 GB. Kept
+# outside target/ so `cargo clean` doesn't force a new download.
+CEF_PATH = { value = ".cef", relative = true }

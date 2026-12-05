@@ -17,6 +17,6 @@ ash = "0.38"
 libc = "0.2"
 
 # GPUI's Linux renderer can't draw external GPU textures. This copy adds
-# that (see patches/gpui-pre-wgpu/src/external_texture.rs).
+# that (see ../../patches/gpui-pre-wgpu/src/external_texture.rs).
 [patch.crates-io]
-gpui-pre-wgpu = { path = "patches/gpui-pre-wgpu" }
+gpui-pre-wgpu = { path = "../../patches/gpui-pre-wgpu" }
