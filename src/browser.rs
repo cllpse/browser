@@ -636,10 +636,7 @@ impl Browser {
 
     /// What tab `ix` shows before its title (see `TabIcon`).
     fn tab_icon(&self, ix: usize, cx: &App) -> TabIcon {
-        match &self.tabs[ix].view {
-            Some(view) => TabIcon::Favicon(view.read(cx).favicon()),
-            None => TabIcon::New,
-        }
+        TabIcon(self.tabs[ix].view.as_ref().and_then(|view| view.read(cx).favicon()))
     }
 
     /// Whether inactive tab `ix` shows a speaker beside its icon: its page
@@ -1067,6 +1064,12 @@ impl Browser {
                 .ok()
                 .and_then(|url| url.host_str().map(str::to_string));
             let favicon = host.as_ref().and_then(|host| self.favicons.get(host)).cloned();
+            let row_group = SharedString::from(format!("suggestion-{ix}"));
+            let title_color = if selected {
+                TitleColor::plain(look.text_strong)
+            } else {
+                TitleColor::hovered(look.text, row_group.clone(), look.text_strong)
+            };
             let icon_slot = div()
                 .flex()
                 .flex_none()
@@ -1085,8 +1088,8 @@ impl Browser {
                         .size(px(toolbar::FAVICON))
                         .into_any_element(),
                     // As big as on a tab.
-                    (_, None) => icon(Icon::NoFavicon, toolbar::TAB_ICON)
-                        .text_color(look.text)
+                    (_, None) => title_color
+                        .paint(icon(Icon::NoFavicon, toolbar::TAB_ICON))
                         .into_any_element(),
                 });
             // The main part (a title, a search) and the dimmed rest (an
@@ -1101,6 +1104,7 @@ impl Browser {
             });
             div()
                 .id(("suggestion", ix))
+                .group(row_group)
                 .flex()
                 .items_center()
                 .gap(px(TAB_PADDING))
@@ -1361,7 +1365,11 @@ impl Browser {
                         div()
                             .relative()
                             .flex_none()
-                            .child(self.tab_icon(ix, cx).render(look).opacity(1. - controls))
+                            .child(
+                                self.tab_icon(ix, cx)
+                                    .render(&TitleColor::plain(text))
+                                    .opacity(1. - controls),
+                            )
                             .when(controls > 0., |this| this.child(close)),
                     )
                     .child(
@@ -1448,8 +1456,11 @@ impl Browser {
         let tab = &self.tabs[ix];
         let (hover, strong, accent) = (look.hover, look.text_strong, look.accent);
         let narrow = width < tab_widths::TITLED_MIN;
+        let tab_group = SharedString::from(format!("tab-{ix}"));
+        let title_color = TitleColor::hovered(look.text, tab_group.clone(), strong);
         let base = div()
             .id(("tab", ix))
+            .group(tab_group)
             .relative()
             .flex_none()
             .w(px(width))
@@ -1492,9 +1503,9 @@ impl Browser {
                 .items_center()
                 .justify_center()
                 .child(if audible && !both {
-                    sound_icon(look)
+                    sound_icon(&title_color)
                 } else {
-                    tab_icon.render_with_sound(audible, look)
+                    tab_icon.render_with_sound(audible, &title_color)
                 })
                 .into_any_element();
         }
@@ -1515,7 +1526,7 @@ impl Browser {
                             .relative()
                             .flex_none()
                             // Crossfading with the close button while hovered.
-                            .child(tab_icon.render(look).opacity(1. - close))
+                            .child(tab_icon.render(&title_color).opacity(1. - close))
                             .when(close > 0., |this| {
                                 this.child(
                                     div()
@@ -1545,55 +1556,79 @@ impl Browser {
                                 )
                             }),
                     )
-                    .when(audible, |this| this.child(sound_icon(look))),
+                    .when(audible, |this| this.child(sound_icon(&title_color))),
             )
             .child(div().min_w_0().truncate().child(tab.title(cx)))
             .into_any_element()
     }
 }
 
-/// What a tab shows before its title.
+/// What a tab shows before its title: its page's favicon, or a dotted circle
+/// while it has none (or no page yet).
 #[derive(Clone)]
-enum TabIcon {
-    /// Its page's favicon, or a dotted circle while it has none.
-    Favicon(Option<Arc<RenderImage>>),
-    /// A new tab's, with no page yet: a dotted square.
-    New,
-}
+struct TabIcon(Option<Arc<RenderImage>>);
 
 impl TabIcon {
     /// Centered in a slot as big as the tab's other icons. With
     /// `TAB_PADDING` before the slot, its center is as far from the tab's
     /// start as the active tab's bookmark toggle's from its end.
-    fn render(&self, look: &Look) -> Div {
+    fn render(&self, color: &TitleColor) -> Div {
         div()
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
             .size(px(toolbar::TAB_ICON))
-            .child(match self {
-                TabIcon::Favicon(Some(image)) => img(ImageSource::Render(image.clone()))
+            .child(match &self.0 {
+                Some(image) => img(ImageSource::Render(image.clone()))
                     .size(px(toolbar::FAVICON))
                     .into_any_element(),
-                TabIcon::Favicon(None) => icon(Icon::NoFavicon, toolbar::TAB_ICON)
-                    .text_color(look.text)
-                    .into_any_element(),
-                TabIcon::New => icon(Icon::NewTabPage, toolbar::TAB_ICON)
-                    .text_color(look.text)
+                None => color
+                    .paint(icon(Icon::NoFavicon, toolbar::TAB_ICON))
                     .into_any_element(),
             })
     }
 
     /// The icon, and beside it a speaker if `audible`, in the title's color.
-    fn render_with_sound(&self, audible: bool, look: &Look) -> Div {
+    fn render_with_sound(&self, audible: bool, color: &TitleColor) -> Div {
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(SOUND_GAP))
-            .child(self.render(look))
-            .when(audible, |this| this.child(sound_icon(look)))
+            .child(self.render(color))
+            .when(audible, |this| this.child(sound_icon(color)))
+    }
+}
+
+/// The color of the title an icon goes with. GPUI draws an SVG in its own
+/// color, not the text color it's in, so where the title brightens on hover
+/// the icon has to follow by group.
+#[derive(Clone)]
+struct TitleColor {
+    color: Hsla,
+    /// While the group is hovered: this color.
+    hover: Option<(SharedString, Hsla)>,
+}
+
+impl TitleColor {
+    fn plain(color: Hsla) -> Self {
+        Self { color, hover: None }
+    }
+
+    fn hovered(color: Hsla, group: SharedString, hover: Hsla) -> Self {
+        Self {
+            color,
+            hover: Some((group, hover)),
+        }
+    }
+
+    fn paint(&self, svg: Svg) -> Svg {
+        let svg = svg.text_color(self.color);
+        match self.hover.clone() {
+            Some((group, hover)) => svg.group_hover(group, move |style| style.text_color(hover)),
+            None => svg,
+        }
     }
 }
 
@@ -1602,14 +1637,14 @@ impl TabIcon {
 const SOUND_GAP: f32 = 4.;
 
 /// A speaker, on an inactive tab playing sound, in a slot like the icon's.
-fn sound_icon(look: &Look) -> Div {
+fn sound_icon(color: &TitleColor) -> Div {
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
         .size(px(toolbar::TAB_ICON))
-        .child(icon(Icon::Sound, toolbar::TAB_ICON).text_color(look.text))
+        .child(color.paint(icon(Icon::Sound, toolbar::TAB_ICON)))
 }
 
 /// A tab being dragged, and how it looks under the pointer meanwhile.
@@ -1654,7 +1689,10 @@ impl Render for DraggedTab {
                 .font_family(look.font_family.clone())
                 .text_size(toolbar::text_size(look))
                 .text_color(look.text_strong)
-                .child(self.icon.render_with_sound(self.audible, look))
+                .child(
+                    self.icon
+                        .render_with_sound(self.audible, &TitleColor::plain(look.text_strong)),
+                )
                 .child(div().min_w_0().truncate().child(self.title.clone())),
         )
     }

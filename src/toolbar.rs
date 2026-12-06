@@ -61,9 +61,8 @@ pub enum Icon {
     Close,
     /// On an inactive tab playing sound.
     Sound,
-    /// On a new tab, before it has a page.
-    NewTabPage,
-    /// In place of a page's favicon while it has none.
+    /// In place of a page's favicon while it has none, or a tab's before it
+    /// has a page.
     NoFavicon,
 }
 
@@ -80,7 +79,6 @@ impl Icon {
             Icon::Bookmark => "browser/bookmark.svg",
             Icon::BookmarkFilled => "browser/bookmark-filled.svg",
             Icon::Sound => "browser/sound.svg",
-            Icon::NewTabPage => "browser/new-tab-page.svg",
             Icon::NoFavicon => "browser/no-favicon.svg",
         }
     }
@@ -131,10 +129,6 @@ const ICONS: &[(&str, &[u8])] = &[
     (
         "browser/sound.svg",
         include_bytes!("../assets/icons/sound.svg"),
-    ),
-    (
-        "browser/new-tab-page.svg",
-        include_bytes!("../assets/icons/new-tab-page.svg"),
     ),
     (
         "browser/no-favicon.svg",
