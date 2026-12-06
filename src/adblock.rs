@@ -14,7 +14,7 @@
 //!   ids that appear on the page, through the console ([`on_console_message`]),
 //!   and hides those that generic rules name (`##.ad-banner`).
 //!
-//! The lists are downloaded to `$XDG_CACHE_HOME/browser/adblock`, and again
+//! The lists are downloaded to `$XDG_CACHE_HOME/cllpse-browser/adblock`, and again
 //! when they say they expire. The engine built from them is saved there too,
 //! so starting doesn't parse them again. Until it's loaded (on the very first
 //! start: until the lists are downloaded), nothing is blocked.
@@ -156,14 +156,15 @@ fn install(engine: Engine) {
     }
 }
 
-/// `$XDG_CACHE_HOME/browser/adblock`, or `~/.cache/browser/adblock`.
+/// `$XDG_CACHE_HOME/cllpse-browser/adblock`, or `~/.cache/cllpse-browser/adblock`.
 fn cache_dir() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
         .unwrap_or_else(std::env::temp_dir)
-        .join("browser/adblock")
+        .join(crate::APP_ID)
+        .join("adblock")
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {

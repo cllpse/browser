@@ -1,8 +1,32 @@
-# browser
+# cllpse-browser
 
-This project is a simple browser written in Rust using GPUI and GPUI Kit, with Chromium (CEF) displaying web pages. It runs natively on Wayland.
+This project is a simple browser written in Rust using GPUI and GPUI Kit, with Chromium (CEF) displaying web pages. It runs natively on Wayland, and is made for [Omarchy](https://omarchy.org).
 
 Build and run it with `./run.sh [url or search]`.
+
+## install
+
+It needs Omarchy on an x86-64 machine. Download `cllpse-browser-<version>-x86_64.tar.zst` from the [releases](https://github.com/cllpse/browser/releases), then:
+
+```sh
+tar -xf cllpse-browser-0.1.0-x86_64.tar.zst
+cllpse-browser-0.1.0-x86_64/install.sh
+```
+
+It installs for your user, without root: the browser goes to `~/.local/lib/cllpse-browser`, with `cllpse-browser` in `~/.local/bin`, and the app launcher lists it. Installing a newer release the same way updates it; `install.sh --uninstall` removes it. Your profile (`~/.local/share/cllpse-browser`) stays either way.
+
+Known limits in 0.1.0:
+
+- No H.264 video or AAC audio, so sites that stream only those, such as Twitch, don't play. YouTube does (VP9 and AV1). The Chromium build CEF ships leaves those codecs out; adding them means building Chromium ourselves.
+- It doesn't register as a handler for web links, so it can't be the default browser yet.
+
+## releasing
+
+`./package.sh` builds `dist/cllpse-browser-<version>-x86_64.tar.zst` (and its `.sha256`): the browser and the CEF runtime it runs on, both stripped of debug symbols, its `.desktop` entry and icon, license notices, and `install.sh` (`packaging/`). The version comes from `Cargo.toml`.
+
+## license
+
+MIT; see `LICENSE`. Releases include the notices of what they're built from: `CREDITS.html` for Chromium, and `THIRD-PARTY-NOTICES.txt` for CEF, the Rust crates and the toolbar's Material Symbols icons.
 
 
 ## browser chrome
@@ -70,7 +94,7 @@ Pages are drawn at 150% zoom, as Chrome's default zoom set to 150%: the browser 
 
 ## history and bookmarks
 
-Pages visited are kept in `~/.local/share/browser/history.json` (one row per address, up to 10,000), bookmarks in `bookmarks.json`. The toolbar's Bookmarks and History buttons show them as tables at `browser://bookmarks` and `browser://history` (`src/pages.rs`):
+Pages visited are kept in `~/.local/share/cllpse-browser/history.json` (one row per address, up to 10,000), bookmarks in `bookmarks.json`. The toolbar's Bookmarks and History buttons show them as tables at `browser://bookmarks` and `browser://history` (`src/pages.rs`):
 
 - History has each page's title, address, site, number of visits, and first and last visit; bookmarks have the title, address, site, when it was added, and its last visit and visits from history.
 - They use the toolbar's font (the system's) at the tabs' text size, zoomed to 150% like every page.
@@ -82,7 +106,7 @@ Ads and trackers are blocked with Brave's [adblock-rust](https://github.com/brav
 
 - Requests a filter blocks are cancelled before they go out, including service workers' requests. Page navigations are never blocked, but filters that strip tracking parameters still apply to them.
 - Elements are hidden by site-specific rules when a page starts loading. Generic rules (`##.ad-banner`) are applied as matching classes and ids appear on the page.
-- The lists are downloaded to `~/.cache/browser/adblock` on first start, and again when they say they expire. Until they're loaded, nothing is blocked. The engine built from them is saved there too, so later starts load it in a few milliseconds.
+- The lists are downloaded to `~/.cache/cllpse-browser/adblock` on first start, and again when they say they expire. Until they're loaded, nothing is blocked. The engine built from them is saved there too, so later starts load it in a few milliseconds.
 - Not yet: scriptlets (`##+js(...)`, which uBlock Origin uses against anti-adblock and video ads) and `$redirect` resources, procedural filters such as `:has-text()`, and turning blocking off for a site.
 - `BROWSER_NO_ADBLOCK=1 ./run.sh` turns it off.
 
@@ -92,7 +116,7 @@ The lists are downloaded, not shipped with the browser; they have their own lice
 
 [Proton Pass](https://chromewebstore.google.com/detail/proton-pass-free-password/ghmbeldphafepmbegfdlkpapadhbakde) is installed from the Chrome Web Store on first start, and updated from there. See `src/extensions.rs`.
 
-- It's downloaded in the background to `~/.local/share/browser/extensions`, and loaded from the next start on: Chromium loads extensions only as it starts. Updates are checked daily, and come into use the same way.
+- It's downloaded in the background to `~/.local/share/cllpse-browser/extensions`, and loaded from the next start on: Chromium loads extensions only as it starts. Updates are checked daily, and come into use the same way.
 - The package is unpacked with its public key added to the manifest, so the extension keeps its Web Store ID.
 - In pages, its autofill works: it marks login fields and fills them in.
 - To sign in, click Proton Pass's icon in a login field and choose "Enable Proton Pass by connecting your Proton account". Proton's sign-in page opens in a new tab, and hands the session back to the extension, which keeps it after the tab is closed.

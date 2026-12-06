@@ -41,6 +41,10 @@ mod webview;
 
 use gpui_kit::*;
 
+/// The app's name: its binary, Wayland app id (which the `.desktop` file and
+/// icon go by), and the folders it keeps data and caches in.
+pub const APP_ID: &str = env!("CARGO_PKG_NAME");
+
 fn main() {
     let args = cef::args::Args::new();
     // CEF runs its helper processes (renderer, GPU, ...) from this binary.
@@ -82,7 +86,7 @@ fn main() {
                     } else {
                         WindowBounds::Windowed(bounds)
                     }),
-                    app_id: Some("browser".into()),
+                    app_id: Some(APP_ID.into()),
                     // Transparent where GPUI draws nothing: under the page
                     // while its subsurface shows it (see subsurface.rs).
                     window_background: WindowBackgroundAppearance::Transparent,

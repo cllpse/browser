@@ -255,12 +255,12 @@ pub fn shutdown() {
     cef::shutdown();
 }
 
-/// `$XDG_DATA_HOME/browser`, or `~/.local/share/browser`.
+/// `$XDG_DATA_HOME/cllpse-browser`, or `~/.local/share/cllpse-browser`.
 pub fn data_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
         .unwrap_or_else(std::env::temp_dir)
-        .join("browser")
+        .join(crate::APP_ID)
 }

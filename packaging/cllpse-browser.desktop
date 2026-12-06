@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=cllpse-browser
+GenericName=Web Browser
+Comment=Browse the web
+Exec=@BIN@ %U
+Icon=cllpse-browser
+StartupWMClass=cllpse-browser
+StartupNotify=true
+Terminal=false
+Categories=Network;WebBrowser;
+Keywords=web;internet;www;
