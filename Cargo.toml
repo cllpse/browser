@@ -1,10 +1,10 @@
 [package]
 name = "cllpse-browser"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A web browser for Omarchy, built on GPUI and Chromium (CEF)"
 license = "MIT"
-repository = "https://github.com/cllpse/browser"
+repository = "https://github.com/cllpse/cllpse-browser"
 publish = false
 
 [dependencies]

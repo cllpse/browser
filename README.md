@@ -6,16 +6,16 @@ Build and run it with `./run.sh [url or search]`.
 
 ## install
 
-It needs Omarchy on an x86-64 machine. Download `cllpse-browser-<version>-x86_64.tar.zst` from the [releases](https://github.com/cllpse/browser/releases), then:
+It needs Omarchy on an x86-64 machine. Download `cllpse-browser-<version>-x86_64.tar.zst` from the [releases](https://github.com/cllpse/cllpse-browser/releases), then:
 
 ```sh
-tar -xf cllpse-browser-0.1.0-x86_64.tar.zst
-cllpse-browser-0.1.0-x86_64/install.sh
+tar -xf cllpse-browser-0.2.0-x86_64.tar.zst
+cllpse-browser-0.2.0-x86_64/install.sh
 ```
 
 It installs for your user, without root: the browser goes to `~/.local/lib/cllpse-browser`, with `cllpse-browser` in `~/.local/bin`, and the app launcher lists it. Installing a newer release the same way updates it; `install.sh --uninstall` removes it. Your profile (`~/.local/share/cllpse-browser`) stays either way.
 
-Known limits in 0.1.0:
+Known limits:
 
 - No H.264 video or AAC audio, so sites that stream only those, such as Twitch, don't play. YouTube does (VP9 and AV1). The Chromium build CEF ships leaves those codecs out; adding them means building Chromium ourselves.
 - It doesn't register as a handler for web links, so it can't be the default browser yet.
