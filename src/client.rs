@@ -80,8 +80,11 @@ pub struct State {
     /// `cef_cursor_type_t` of the cursor the page wants.
     pub cursor: i32,
 
-    /// Pages this browser asked to open (`target=_blank`, `window.open`).
+    /// Pages this browser asked to open (`target=_blank`, `window.open`), and
+    /// links Ctrl+Shift+clicked: tabs that come to the front.
     pub open_requests: Vec<String>,
+    /// Links Ctrl+clicked or middle-clicked: tabs that open behind.
+    pub link_requests: Vec<String>,
     /// The page was right-clicked: the menu to show.
     pub context_menu: Option<ContextMenuRequest>,
     /// Something above changed since the view last looked.
@@ -489,6 +492,39 @@ wrap_context_menu_handler! {
     }
 }
 
+wrap_request_handler! {
+    struct RequestHandlerImpl {
+        handlers: Handlers,
+    }
+
+    impl RequestHandler {
+        // Links clicked to open elsewhere become tabs, and the page stays.
+        // Requests themselves aren't handled here: the ad blocker checks them
+        // through the request context (see adblock.rs).
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            _user_gesture: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int {
+            let Some(url) = target_url.map(|url| url.to_string()).filter(|url| !url.is_empty())
+            else {
+                return 0;
+            };
+            if target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB {
+                self.handlers.update(|state| state.link_requests.push(url));
+            } else if target_disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB {
+                self.handlers.update(|state| state.open_requests.push(url));
+            } else {
+                return 0;
+            }
+            1
+        }
+    }
+}
+
 wrap_client! {
     struct ClientImpl {
         render: RenderHandler,
@@ -496,6 +532,7 @@ wrap_client! {
         load: LoadHandler,
         life_span: LifeSpanHandler,
         context_menu: ContextMenuHandler,
+        request: RequestHandler,
     }
 
     impl Client {
@@ -517,6 +554,10 @@ wrap_client! {
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(self.context_menu.clone())
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(self.request.clone())
         }
     }
 }
@@ -548,7 +589,8 @@ pub fn create_browser(
         DisplayHandlerImpl::new(handlers.clone()),
         LoadHandlerImpl::new(handlers.clone()),
         LifeSpanHandlerImpl::new(handlers.clone()),
-        ContextMenuHandlerImpl::new(handlers),
+        ContextMenuHandlerImpl::new(handlers.clone()),
+        RequestHandlerImpl::new(handlers),
     );
     // Checks requests against the ad blocker's lists.
     let mut context = crate::adblock::request_context();

@@ -69,7 +69,7 @@ Tab widths depend only on how many tabs there are, never on their titles, so loa
 
 CEF's work runs on the main thread, in slices of up to 10 ms: longer than a frame at 165 Hz. So while the toolbar animates and CEF is busy (a page just started loading or a tab closed, or a recent slice ran long), CEF's work waits for the animation to end, 150 ms at most (`hold_pump` in `src/cef_app.rs`). While a video plays, slices are short and keep running.
 
-Right-clicking a link opens it in a new tab right of the active one, which stays in front; links opened one after another line up in order. Right-clicking selected text shows a menu, drawn like the toolbar, to copy it or search Google for it. The active tab drags too, until you click into its field or start typing; from then on, dragging there selects text.
+Right-clicking a link, or Ctrl+clicking or middle-clicking it, opens it in a new tab directly after the active one, which stays in front; each next link goes there too, so the newest is nearest. Ctrl+Shift+click opens it in the same place, in front. Right-clicking selected text shows a menu, drawn like the toolbar, to copy it or search Google for it. The active tab drags too, until you click into its field or start typing; from then on, dragging there selects text.
 
 ### look
 

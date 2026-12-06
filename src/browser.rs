@@ -155,8 +155,6 @@ struct Tab {
     id: u64,
     /// `None` until the tab first navigates: a new tab has no browser.
     view: Option<Entity<WebView>>,
-    /// The tab a link was opened from in this one, while next to it.
-    opener: Option<u64>,
     /// The page last recorded in history for this tab.
     visited: Option<String>,
     /// Whether the tab's next page came from the smart search field, which
@@ -418,7 +416,6 @@ impl Browser {
             Tab {
                 id: self.next_tab_id,
                 view: None,
-                opener: None,
                 visited: None,
                 typed: false,
                 _subscription: None,
@@ -430,23 +427,20 @@ impl Browser {
         self.activate(ix, window, cx);
     }
 
-    /// Opens `url` in a new tab right of the active one, which stays in front.
-    /// Links opened one after another from the same tab line up in order.
+    /// Opens `url` in a new tab directly after the active one, which stays in
+    /// front: for a link right-clicked, Ctrl+clicked or middle-clicked. Each
+    /// goes right next to the active tab, so the newest is the nearest.
     fn open_link_tab(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(opener) = self.tabs.get(self.active).map(|tab| tab.id) else {
+        if self.tabs.is_empty() {
             return;
-        };
-        let mut ix = self.active + 1;
-        while self.tabs.get(ix).is_some_and(|tab| tab.opener == Some(opener)) {
-            ix += 1;
         }
+        let ix = self.active + 1;
         self.next_tab_id += 1;
         self.tabs.insert(
             ix,
             Tab {
                 id: self.next_tab_id,
                 view: None,
-                opener: Some(opener),
                 visited: None,
                 typed: false,
                 _subscription: None,
@@ -710,7 +704,6 @@ impl Browser {
             Tab {
                 id: self.next_tab_id,
                 view: None,
-                opener: None,
                 visited: None,
                 typed: false,
                 _subscription: None,
@@ -1199,6 +1192,7 @@ impl Browser {
                 let url = url.clone();
                 self.open_tab(Some(url), window, cx);
             }
+            WebViewEvent::OpenLinkTab(url) => self.open_link_tab(url.clone(), window, cx),
             WebViewEvent::RightClick(click) => self.on_right_click(view, click, window, cx),
         }
     }

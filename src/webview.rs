@@ -52,6 +52,8 @@ pub enum WebViewEvent {
     Changed,
     /// The page asked to open this URL in a new window.
     OpenTab(String),
+    /// A link was Ctrl+clicked or middle-clicked: it opens in a tab behind.
+    OpenLinkTab(String),
     /// The page was right-clicked.
     RightClick(RightClick),
 }
@@ -340,12 +342,13 @@ impl WebView {
 
     /// Picks up what CEF's handlers changed during the last pump.
     fn flush(&mut self, cx: &mut Context<Self>) {
-        let (changed, new_frame, open_requests, context_menu, origin) = {
+        let (changed, new_frame, open_requests, link_requests, context_menu, origin) = {
             let mut state = self.state.borrow_mut();
             (
                 std::mem::take(&mut state.changed),
                 std::mem::take(&mut state.new_frame),
                 std::mem::take(&mut state.open_requests),
+                std::mem::take(&mut state.link_requests),
                 state.context_menu.take(),
                 state.origin,
             )
@@ -367,6 +370,9 @@ impl WebView {
         }
         for url in open_requests {
             cx.emit(WebViewEvent::OpenTab(url));
+        }
+        for url in link_requests {
+            cx.emit(WebViewEvent::OpenLinkTab(url));
         }
         if let Some(request) = context_menu {
             let (x, y) = request.position;
