@@ -8,6 +8,7 @@
 
 use crate::{
     dmabuf::FrameTexture,
+    corners,
     subsurface::{self, PageSurface},
 };
 use cef::{rc::Rc as _, *};
@@ -30,10 +31,23 @@ pub enum PaintedFrame {
     Cpu(Vec<u8>, u32, u32),
 }
 
+/// What a right-click in the page was on, for the view's own menu.
+pub struct ContextMenuRequest {
+    /// Where, in DIPs from the view's top-left corner.
+    pub position: (i32, i32),
+    /// The selected text, if any.
+    pub selection: String,
+    /// The link clicked, if any.
+    pub link: Option<String>,
+    /// The frame clicked in, which has the selection.
+    pub frame: Option<Frame>,
+}
+
 /// State shared between a browser's CEF handlers and its GPUI view.
 #[derive(Default)]
 pub struct State {
-    /// View size in DIPs and the device scale factor, reported to CEF.
+    /// View size in DIPs and the device scale factor, reported to CEF: the
+    /// display's scale times the page zoom (see `webview.rs`).
     pub view_size: (i32, i32),
     pub scale: f32,
     /// Window position of the view's top-left corner, for mouse events.
@@ -51,9 +65,15 @@ pub struct State {
 
     pub url: String,
     pub title: String,
-    /// Where the page's favicon is, and its pixels once downloaded.
+    /// Where the page's favicon is, as the page last said.
     pub favicon_url: Option<String>,
+    /// The newest favicon downloaded from `favicon_url`. Until the page's
+    /// own arrives, an earlier page's on the same site (so going from page
+    /// to page there doesn't flash the dotted circle).
     pub favicon: Option<Favicon>,
+    /// The host of the page the main frame shows. Not `url`'s: that's set to
+    /// a typed address before it loads.
+    pub page_host: Option<String>,
     pub loading: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
@@ -62,10 +82,20 @@ pub struct State {
 
     /// Pages this browser asked to open (`target=_blank`, `window.open`).
     pub open_requests: Vec<String>,
+    /// The page was right-clicked: the menu to show.
+    pub context_menu: Option<ContextMenuRequest>,
     /// Something above changed since the view last looked.
     pub changed: bool,
     /// A new frame arrived since the view last looked.
     pub new_frame: bool,
+    /// The page's frames that are playing sound (see `audio.rs`).
+    pub audible: crate::audio::Audible,
+    /// Where GPUI draws the page's corners under its subsurface (see
+    /// `corners.rs`), in the frame's pixels; set as the view is laid out.
+    pub corner_squares: Vec<(i32, i32, i32, i32)>,
+    /// A frame shown through the subsurface changed one of them since GPUI
+    /// last drew.
+    pub corners_changed: bool,
 }
 
 impl State {
@@ -79,8 +109,10 @@ impl State {
 
 pub type SharedState = StdRc<RefCell<State>>;
 
-/// A decoded favicon: straight-alpha BGRA pixels (what GPUI images use).
+/// A decoded favicon: straight-alpha BGRA pixels (what GPUI images use),
+/// and where they came from.
 pub struct Favicon {
+    pub url: String,
     pub bgra: Vec<u8>,
     pub width: u32,
     pub height: u32,
@@ -168,6 +200,7 @@ wrap_render_handler! {
             // and Vulkan driver.
             match unsafe { texture.update(info) } {
                 Ok(frame) => {
+                    let showed_page = state.page.as_ref().is_some_and(PageSurface::shows_page);
                     let shown = state.page.as_mut().is_some_and(|page| {
                         let plane = &info.planes[0];
                         let update = &info.extra.capture_update_rect;
@@ -187,7 +220,19 @@ wrap_render_handler! {
                     });
                     // Kept either way: GPUI draws it if the page gets covered.
                     state.frame = Some(PaintedFrame::Gpu(frame.texture, frame.content_size));
-                    state.new_frame = !shown;
+                    // GPUI draws this frame, or starts or stops drawing
+                    // under the subsurface.
+                    let shows_page = state.page.as_ref().is_some_and(PageSurface::shows_page);
+                    state.new_frame = !shown || shows_page != showed_page;
+                    // GPUI's copy of the page's corners is out of date.
+                    if shown && !state.corner_squares.is_empty() {
+                        let update = &info.extra.capture_update_rect;
+                        let damage = (info.extra.has_capture_update_rect != 0)
+                            .then_some((update.x, update.y, update.width, update.height));
+                        state.corners_changed |= damage.is_none_or(|damage| {
+                            state.corner_squares.iter().any(|&square| corners::overlap(damage, square))
+                        });
+                    }
                 }
                 Err(error) => {
                     if !state.import_error_logged {
@@ -215,14 +260,41 @@ wrap_display_handler! {
             if frame.is_some_and(|frame| frame.is_main() != 0) {
                 let url = url.map(|url| url.to_string()).unwrap_or_default();
                 self.handlers.update(|state| {
-                    // A different site: its favicon (if any) is announced anew.
-                    if host_of(&url) != host_of(&state.url) {
+                    // A different site: its favicon (if any) is announced
+                    // anew, and the last one's doesn't stay meanwhile.
+                    let host = host_of(&url);
+                    if host != state.page_host {
                         state.favicon_url = None;
                         state.favicon = None;
+                        state.page_host = host;
                     }
                     state.url = url;
                 });
             }
+        }
+
+        fn on_console_message(
+            &self,
+            browser: Option<&mut Browser>,
+            _level: LogSeverity,
+            message: Option<&CefString>,
+            _source: Option<&CefString>,
+            _line: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int {
+            // The ad blocker's and the sound watcher's page scripts talk
+            // through the console.
+            let (Some(browser), Some(message)) = (browser, message) else {
+                return 0;
+            };
+            let message = message.to_string();
+            if let Some((frame, audible)) = crate::audio::report(&message) {
+                let mut state = self.handlers.state.borrow_mut();
+                let was = state.audible.any();
+                state.audible.set(frame, audible);
+                state.changed |= was != state.audible.any();
+                return 1;
+            }
+            crate::adblock::on_console_message(browser, &message) as _
         }
 
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -274,7 +346,9 @@ wrap_download_image_callback! {
             _http_status_code: ::std::os::raw::c_int,
             image: Option<&mut Image>,
         ) {
-            let url = image_url.map(|url| url.to_string());
+            let Some(url) = image_url.map(|url| url.to_string()) else {
+                return;
+            };
             let favicon = image.and_then(|image| {
                 let (mut width, mut height) = (0, 0);
                 let bitmap = image.as_bitmap(
@@ -287,11 +361,16 @@ wrap_download_image_callback! {
                 let mut bgra = vec![0; bitmap.size()];
                 bitmap.data(Some(&mut bgra), 0);
                 (width > 0 && height > 0 && bgra.len() == width as usize * height as usize * 4)
-                    .then_some(Favicon { bgra, width: width as u32, height: height as u32 })
+                    .then_some(Favicon {
+                        url: url.clone(),
+                        bgra,
+                        width: width as u32,
+                        height: height as u32,
+                    })
             });
             self.handlers.update(|state| {
                 // Ignore a download that a newer favicon replaced.
-                if state.favicon_url == url {
+                if state.favicon_url.as_ref() == Some(&url) {
                     state.favicon = favicon;
                 }
             });
@@ -305,6 +384,24 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        fn on_load_start(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            if let Some(frame) = frame {
+                crate::adblock::on_load_start(frame);
+                crate::audio::on_load_start(frame);
+                let id = CefString::from(&frame.identifier()).to_string();
+                let main = frame.is_main() != 0;
+                let mut state = self.handlers.state.borrow_mut();
+                let was = state.audible.any();
+                state.audible.loading(&id, main);
+                state.changed |= was != state.audible.any();
+            }
+        }
+
         fn on_loading_state_change(
             &self,
             _browser: Option<&mut Browser>,
@@ -362,20 +459,32 @@ wrap_life_span_handler! {
 }
 
 wrap_context_menu_handler! {
-    struct ContextMenuHandlerImpl;
+    struct ContextMenuHandlerImpl {
+        handlers: Handlers,
+    }
 
     impl ContextMenuHandler {
         fn on_before_context_menu(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _params: Option<&mut ContextMenuParams>,
+            frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
             model: Option<&mut MenuModel>,
         ) {
-            // Chromium can't show its own menus for an off-screen browser.
+            // Chromium can't show its own menus for an off-screen browser;
+            // the view shows one instead.
             if let Some(model) = model {
                 model.clear();
             }
+            let Some(params) = params else { return };
+            let text = |value: CefStringUserfree| CefString::from(&value).to_string();
+            let request = ContextMenuRequest {
+                position: (params.xcoord(), params.ycoord()),
+                selection: text(params.selection_text()),
+                link: Some(text(params.link_url())).filter(|url| !url.is_empty()),
+                frame: frame.map(|frame| frame.clone()),
+            };
+            self.handlers.update(|state| state.context_menu = Some(request));
         }
     }
 }
@@ -427,6 +536,10 @@ pub fn create_browser(
     };
     let settings = BrowserSettings {
         windowless_frame_rate: frame_rate,
+        // Opaque white, like Chrome, where a page sets no background. CEF's
+        // default (0) makes off-screen pages transparent there, which the
+        // page's subsurface (XRGB, alpha ignored) shows as black.
+        background_color: 0xFFFF_FFFF,
         ..Default::default()
     };
     let handlers = Handlers { state };
@@ -434,16 +547,18 @@ pub fn create_browser(
         RenderHandlerImpl::new(handlers.clone()),
         DisplayHandlerImpl::new(handlers.clone()),
         LoadHandlerImpl::new(handlers.clone()),
-        LifeSpanHandlerImpl::new(handlers),
-        ContextMenuHandlerImpl::new(),
+        LifeSpanHandlerImpl::new(handlers.clone()),
+        ContextMenuHandlerImpl::new(handlers),
     );
+    // Checks requests against the ad blocker's lists.
+    let mut context = crate::adblock::request_context();
     browser_host_create_browser_sync(
         Some(&window_info),
         Some(&mut client),
         Some(&url.into()),
         Some(&settings),
         None,
-        None,
+        context.as_mut(),
     )
 }
 

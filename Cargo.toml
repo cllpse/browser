@@ -13,9 +13,24 @@ gpui-kit = "0.12"
 gpui-pre-wgpu = "=0.3.15"
 # Same version wgpu-hal 30 uses; for importing CEF's dmabufs (src/dmabuf.rs).
 ash = "0.38"
+# Ad and tracker blocking (src/adblock.rs). Without `single-thread` (on by
+# default), the engine can be shared: CEF checks requests on its IO thread.
+adblock = { version = "0.13", default-features = false, features = [
+    "embedded-domain-resolver",
+    "full-regex-handling",
+] }
 futures = "0.3"
 image = { version = "0.25", default-features = false }
 libc = "0.2"
+# The ad blocker's messages with the page (src/adblock.rs), extension
+# manifests (src/extensions.rs), and history and bookmarks (src/library.rs).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Omarchy's theme files (src/theme.rs).
+toml = "1"
+# Downloads the filter lists (src/adblock.rs) and extensions
+# (src/extensions.rs); CEF's build uses it already.
+ureq = "3"
 url = "2"
 # A Wayland subsurface for the page, on GPUI's own Wayland connection
 # (src/subsurface.rs). Same versions and backend (libwayland) as GPUI's.
@@ -23,6 +38,10 @@ raw-window-handle = "0.6"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client"] }
+# Installs extensions from the Chrome Web Store (src/extensions.rs).
+base64 = "0.22"
+sha2 = "0.10"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 # GPUI's Linux renderer can't draw external GPU textures, or say when
 # something is drawn over one. This copy adds both;

@@ -9,9 +9,18 @@
 //! content changes.
 //!
 //! - The subsurface sits above GPUI's surface, so whatever GPUI draws over
-//!   the page (a tooltip) would be hidden. GPUI's renderer reports when that
-//!   happens (`external_texture::on_occlusion_change`); the subsurface is
-//!   then unmapped and GPUI draws the page as before, until it's uncovered.
+//!   the page (the context menu) would be hidden. GPUI's renderer reports
+//!   when that happens (`external_texture::on_occlusion_change`); GPUI then
+//!   draws the page in its next frame, and the subsurface goes away along
+//!   with that frame (in synchronized mode, so the page doesn't blink). It
+//!   comes back once the page is uncovered.
+//! - While the subsurface shows the page, GPUI draws nothing under it (see
+//!   `WebView::render`). A translucent window, such as an unfocused one with
+//!   Hyprland's `inactive_opacity`, shows the desktop through the page as
+//!   through other windows, not GPUI's copy of an older frame. The exception
+//!   is the slivers Hyprland's rounding cuts from the subsurface's corners,
+//!   where they aren't the window's: GPUI draws the page there (see
+//!   `corners.rs`).
 //! - It takes no input: its input region is empty, so the pointer goes to
 //!   GPUI's surface underneath, as before.
 //! - It's desynchronized, so frames show without a commit of GPUI's surface.
@@ -179,6 +188,8 @@ pub struct PageSurface {
     visible: bool,
     covered: bool,
     mapped: bool,
+    /// In synchronized mode: its last change waits for GPUI's next commit.
+    synced: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -255,6 +266,7 @@ impl PageSurface {
             visible: true,
             covered: false,
             mapped: false,
+            synced: false,
         }))
     }
 
@@ -277,6 +289,15 @@ impl PageSurface {
         if self.mapped && old != Some(view) {
             self.show_last();
         }
+        // Covered: GPUI draws the page in the frame this prepaint is for
+        // (`shows_page` is false). Unmapped with that frame's commit.
+        if self.covered && self.mapped {
+            if !self.synced {
+                self.subsurface.set_sync();
+                self.synced = true;
+            }
+            self.unmap();
+        }
     }
 
     /// Hidden (a background tab): unmapped, and its buffers released.
@@ -293,16 +314,21 @@ impl PageSurface {
     }
 
     /// GPUI draws something over the page: GPUI shows the page meanwhile.
+    /// The subsurface stays until GPUI draws a frame with the page (see
+    /// `set_view`).
     pub fn set_covered(&mut self, covered: bool) {
         if covered == self.covered {
             return;
         }
         self.covered = covered;
-        if covered {
-            self.unmap();
-        } else {
+        if !covered {
             self.show_last();
         }
+    }
+
+    /// Whether the subsurface shows the page, so GPUI must not draw it.
+    pub fn shows_page(&self) -> bool {
+        self.mapped && !self.covered
     }
 
     /// Shows `frame` if the subsurface is in use; returns whether it did. Else
@@ -428,6 +454,10 @@ impl PageSurface {
                 opaque.destroy();
             }
             damage = None;
+        }
+        if self.synced {
+            self.subsurface.set_desync();
+            self.synced = false;
         }
         self.surface.attach(Some(&buffer.buffer), 0, 0);
         let (x, y, w, h) = damage.unwrap_or((0, 0, i32::MAX, i32::MAX));

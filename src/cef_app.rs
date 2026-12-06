@@ -10,10 +10,14 @@
 use cef::*;
 use futures::{FutureExt as _, StreamExt as _, channel::mpsc};
 use std::{
+    cell::Cell,
     path::PathBuf,
     sync::{OnceLock, atomic::Ordering},
     time::{Duration, Instant},
 };
+
+/// Unpacked extensions to load (browser process only; see extensions.rs).
+static EXTENSIONS: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
 /// Pump requests from `on_schedule_message_pump_work`: delay in ms.
 static PUMP_REQUESTS: OnceLock<mpsc::UnboundedSender<i64>> = OnceLock::new();
@@ -28,6 +32,42 @@ const MAX_PUMP_DELAY: Duration = Duration::from_millis(1000 / 30);
 /// GPUI had a turn.
 const LONG_PUMP: Duration = Duration::from_millis(8);
 const FOLLOW_UP: Duration = Duration::from_millis(1);
+
+/// A pump can run 10 ms, longer than a frame at 165 Hz, so pumping while the
+/// toolbar animates drops frames. While CEF has a lot to do (it just ran a
+/// long pump, or a page started loading), its work waits for the toolbar's
+/// animations, up to `MAX_HOLD` (a bit over the longest, `motion::OPEN`).
+/// Otherwise pumps are short (a playing video's frames) and go on as usual.
+const MAX_HOLD: Duration = Duration::from_millis(150);
+/// How long after a long pump CEF counts as busy.
+const BUSY_FOR: Duration = Duration::from_millis(1000);
+
+thread_local! {
+    /// Until when the toolbar animates.
+    static ANIMATING_UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When CEF last had a lot to do.
+    static BUSY_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// The toolbar animates until `until`: CEF's work waits, if it's heavy.
+pub fn hold_pump(until: Instant) {
+    ANIMATING_UNTIL.set(Some(ANIMATING_UNTIL.get().map_or(until, |at| at.max(until))));
+}
+
+/// A page starts loading: CEF has a lot to do soon.
+pub fn expect_busy() {
+    BUSY_AT.set(Some(Instant::now()));
+}
+
+/// When a pump due at `at` runs: later while the toolbar animates and CEF
+/// is busy, by `MAX_HOLD` at most.
+fn held(at: Instant) -> Instant {
+    let busy = BUSY_AT.get().is_some_and(|busy| busy.elapsed() < BUSY_FOR);
+    match ANIMATING_UNTIL.get() {
+        Some(until) if busy => at.max(until.min(at + MAX_HOLD)),
+        _ => at,
+    }
+}
 
 wrap_browser_process_handler! {
     struct PumpScheduler;
@@ -76,6 +116,33 @@ wrap_app! {
                     }
                 }
             }
+            // Adds to a list switch, after anything given already: a second
+            // copy of the switch would replace the first rather than add.
+            let add_to_list = |name: &str, item: &str| {
+                let key: CefString = name.into();
+                let mut list = CefString::from(&command_line.switch_value(Some(&key))).to_string();
+                if !list.split(',').any(|existing| existing == item) {
+                    if !list.is_empty() {
+                        list.push(',');
+                    }
+                    list.push_str(item);
+                    switch(name, Some(&list));
+                }
+            };
+            // Overlay scrollbars: thin, and shown only while scrolling (like
+            // macOS), instead of a 15 px scrollbar always beside the page.
+            add_to_list("enable-features", "OverlayScrollbar");
+            // Installed extensions (see extensions.rs).
+            for extension in EXTENSIONS.get().into_iter().flatten() {
+                add_to_list("load-extension", &extension.to_string_lossy());
+            }
+        }
+
+        // In every process: the renderer needs to know the scheme too.
+        fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
+            if let Some(registrar) = registrar {
+                crate::pages::register_scheme(registrar);
+            }
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -97,6 +164,7 @@ pub fn execute_subprocess(args: &args::Args) -> Option<i32> {
 /// [`start_pump`].
 pub fn initialize(args: &args::Args) -> mpsc::UnboundedReceiver<i64> {
     let (requests, receiver) = mpsc::unbounded();
+    let _ = EXTENSIONS.set(crate::extensions::installed());
     PUMP_REQUESTS
         .set(requests)
         .expect("CEF is initialized once");
@@ -123,6 +191,7 @@ pub fn initialize(args: &args::Args) -> mpsc::UnboundedReceiver<i64> {
         std::ptr::null_mut(),
     );
     assert_eq!(ok, 1, "CEF failed to initialize");
+    crate::pages::register_handlers();
     receiver
 }
 
@@ -136,9 +205,9 @@ pub fn start_pump(
     cx.spawn(async move |cx| {
         let mut due = Some(Instant::now());
         loop {
-            let wait = due
-                .map_or(MAX_PUMP_DELAY, |due| due.saturating_duration_since(Instant::now()))
-                .min(MAX_PUMP_DELAY);
+            let now = Instant::now();
+            let base = due.map_or(now + MAX_PUMP_DELAY, |due| due.min(now + MAX_PUMP_DELAY));
+            let wait = held(base).saturating_duration_since(now);
             if !wait.is_zero() {
                 let mut timer = cx.background_executor().timer(wait).fuse();
                 futures::select! {
@@ -151,13 +220,23 @@ pub fn start_pump(
                     }
                     _ = timer => {}
                 }
+                // The toolbar started animating meanwhile: the pump waits,
+                // still `MAX_HOLD` at most from when it was due.
+                if held(base) > Instant::now() {
+                    due = Some(base);
+                    continue;
+                }
             }
             if let Some(due) = due {
                 crate::profile::lateness(due.elapsed());
             }
             let started = Instant::now();
             crate::profile::measure(crate::profile::Counter::Pump, do_message_loop_work);
-            due = (started.elapsed() >= LONG_PUMP).then(|| Instant::now() + FOLLOW_UP);
+            let long = started.elapsed() >= LONG_PUMP;
+            if long {
+                BUSY_AT.set(Some(Instant::now()));
+            }
+            due = long.then(|| Instant::now() + FOLLOW_UP);
             cx.update(after_work);
             crate::profile::report();
         }
@@ -177,7 +256,7 @@ pub fn shutdown() {
 }
 
 /// `$XDG_DATA_HOME/browser`, or `~/.local/share/browser`.
-fn data_dir() -> PathBuf {
+pub fn data_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
