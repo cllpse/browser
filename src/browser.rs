@@ -129,10 +129,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("f11", ToggleFullscreen, None),
         KeyBinding::new("ctrl-0", ResetZoom, None),
     ]);
-    // `BROWSER_DEBUG_KEYS=1`: prints the shortcuts the window receives, as
+    // `BRWSR_DEBUG_KEYS=1`: prints the shortcuts the window receives, as
     // they arrive, and what they did. Only keys with Ctrl, Alt or Super, so
     // typed text (passwords) is never printed.
-    if std::env::var_os("BROWSER_DEBUG_KEYS").is_some() {
+    if std::env::var_os("BRWSR_DEBUG_KEYS").is_some() {
         cx.observe_keystrokes(|event, _, _| {
             let keystroke = &event.keystroke;
             let modifiers = &keystroke.modifiers;

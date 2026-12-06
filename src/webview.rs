@@ -7,7 +7,7 @@
 //! `dmabuf.rs`) drawn through the patched GPUI renderer's external texture
 //! registry. The view paints a 1x1 placeholder image, and the renderer
 //! substitutes the texture registered under the placeholder's id. With
-//! `BROWSER_CPU_FRAMES=1`, frames come as BGRA pixels instead and are drawn
+//! `BRWSR_CPU_FRAMES=1`, frames come as BGRA pixels instead and are drawn
 //! as ordinary images.
 
 use crate::{
@@ -183,10 +183,10 @@ impl WebView {
             .map(|interval| (1. / interval.as_secs_f64()).round() as i32)
             .unwrap_or(60)
             .clamp(30, 240);
-        let shared_texture = std::env::var_os("BROWSER_CPU_FRAMES").is_none();
+        let shared_texture = std::env::var_os("BRWSR_CPU_FRAMES").is_none();
         state.borrow_mut().page_wanted = shared_texture
-            && std::env::var_os("BROWSER_NO_SUBSURFACE").is_none()
-            && std::env::var_os("BROWSER_COPY_FRAMES").is_none();
+            && std::env::var_os("BRWSR_NO_SUBSURFACE").is_none()
+            && std::env::var_os("BRWSR_COPY_FRAMES").is_none();
         let browser = client::create_browser(state.clone(), url, frame_rate, shared_texture);
 
         let focus = cx.focus_handle();
@@ -618,7 +618,7 @@ impl Render for WebView {
                                     Ok(page) => state.page = page,
                                     Err(error) => {
                                         state.page_wanted = false;
-                                        eprintln!("browser: GPUI draws pages itself: {error}");
+                                        eprintln!("brwsr: GPUI draws pages itself: {error}");
                                     }
                                 }
                             }

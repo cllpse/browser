@@ -22,7 +22,7 @@
 //!   sign-in opens, from the menu it shows in login fields; the signed-in
 //!   session then comes back to it from Proton's page by message.
 //!
-//! `BROWSER_NO_EXTENSIONS=1` turns this off.
+//! `BRWSR_NO_EXTENSIONS=1` turns this off.
 
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -42,7 +42,7 @@ const CHECKED: &str = ".checked";
 
 /// Loaded first by an extension's pages (see the module docs).
 const TABS_SCRIPT: &str = include_str!("extensions/tabs.js");
-const TABS_SCRIPT_NAME: &str = "browser-tabs.js";
+const TABS_SCRIPT_NAME: &str = "brwsr-tabs.js";
 
 /// The newest installed version of each extension, to load. Removes older
 /// versions and unfinished installs: nothing uses them before Chromium
@@ -57,7 +57,7 @@ pub fn installed() -> Vec<PathBuf> {
             let dir = newest(&root().join(id), true)?;
             // Also brings the script up to date in what's installed.
             if let Err(error) = add_tabs_script(&dir) {
-                eprintln!("browser: can't prepare {name}: {error}");
+                eprintln!("brwsr: can't prepare {name}: {error}");
             }
             Some(dir)
         })
@@ -75,19 +75,19 @@ pub fn start() {
             loop {
                 for (id, name) in EXTENSIONS {
                     if let Err(error) = keep_up_to_date(id) {
-                        eprintln!("browser: can't install or update {name}: {error}");
+                        eprintln!("brwsr: can't install or update {name}: {error}");
                     }
                 }
                 std::thread::sleep(Duration::from_secs(60 * 60));
             }
         });
     if let Err(error) = spawned {
-        eprintln!("browser: can't start the extension updater: {error}");
+        eprintln!("brwsr: can't start the extension updater: {error}");
     }
 }
 
 fn enabled() -> bool {
-    std::env::var_os("BROWSER_NO_EXTENSIONS").is_none()
+    std::env::var_os("BRWSR_NO_EXTENSIONS").is_none()
 }
 
 fn root() -> PathBuf {
@@ -383,7 +383,7 @@ mod tests {
         let page = "<html><head><link rel=\"stylesheet\" href=\"a.css\" /></head>\n\
                     <body><script src=\"polyfills.js\"></script><script src=\"app.js\" defer></script></body></html>";
         let patched = with_tabs_script(page).expect("the page has scripts");
-        let tabs = patched.find("/browser-tabs.js").unwrap();
+        let tabs = patched.find("/brwsr-tabs.js").unwrap();
         assert!(tabs < patched.find("polyfills.js").unwrap());
         assert_eq!(patched.matches("<script").count(), 3);
         assert_eq!(with_tabs_script(&patched), None, "added once");

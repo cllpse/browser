@@ -1,5 +1,5 @@
 //! History and bookmarks, kept in `<data>/browser/history.json` and
-//! `bookmarks.json`, and shown at browser://history and browser://bookmarks
+//! `bookmarks.json`, and shown at brwsr://history and brwsr://bookmarks
 //! (see `pages.rs`). GPUI's thread records visits and toggles bookmarks; CEF's
 //! IO thread reads them for the pages and deletes what a page asks to.
 
@@ -172,7 +172,7 @@ fn read<T: DeserializeOwned>(name: &str) -> Vec<T> {
         return Vec::new();
     };
     serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-        eprintln!("browser: can't read {}: {error}", path.display());
+        eprintln!("brwsr: can't read {}: {error}", path.display());
         let _ = fs::rename(&path, path.with_extension("unreadable"));
         Vec::new()
     })
@@ -187,7 +187,7 @@ fn write<T: Serialize>(name: &str, items: &[T]) {
         .and_then(|bytes| fs::write(&saving, bytes).map_err(|error| error.to_string()))
         .and_then(|()| fs::rename(&saving, &path).map_err(|error| error.to_string()));
     if let Err(error) = result {
-        eprintln!("browser: can't save {}: {error}", path.display());
+        eprintln!("brwsr: can't save {}: {error}", path.display());
     }
 }
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Builds a release: dist/cllpse-browser-<version>-x86_64.tar.zst. It holds the
+# Builds a release: dist/brwsr-<version>-x86_64.tar.zst. It holds the
 # browser, the CEF runtime it runs on (without debug symbols), the .desktop
 # entry and icon, license notices, and install.sh (see packaging/).
 set -euo pipefail
 cd "$(dirname "$0")"
-name=cllpse-browser
+name=brwsr
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 dir=$name-$version-x86_64
 out=dist/$dir

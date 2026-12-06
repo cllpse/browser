@@ -240,7 +240,7 @@ wrap_render_handler! {
                 Err(error) => {
                     if !state.import_error_logged {
                         state.import_error_logged = true;
-                        eprintln!("browser: can't show a GPU frame: {error}");
+                        eprintln!("brwsr: can't show a GPU frame: {error}");
                     }
                 }
             }

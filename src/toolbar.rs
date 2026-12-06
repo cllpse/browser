@@ -69,17 +69,17 @@ pub enum Icon {
 impl Icon {
     fn path(self) -> &'static str {
         match self {
-            Icon::Back => "browser/back.svg",
-            Icon::Forward => "browser/forward.svg",
-            Icon::Reload => "browser/reload.svg",
-            Icon::Stop | Icon::Close => "browser/close.svg",
-            Icon::NewTab => "browser/new-tab.svg",
-            Icon::Bookmarks => "browser/bookmarks.svg",
-            Icon::History => "browser/history.svg",
-            Icon::Bookmark => "browser/bookmark.svg",
-            Icon::BookmarkFilled => "browser/bookmark-filled.svg",
-            Icon::Sound => "browser/sound.svg",
-            Icon::NoFavicon => "browser/no-favicon.svg",
+            Icon::Back => "brwsr/back.svg",
+            Icon::Forward => "brwsr/forward.svg",
+            Icon::Reload => "brwsr/reload.svg",
+            Icon::Stop | Icon::Close => "brwsr/close.svg",
+            Icon::NewTab => "brwsr/new-tab.svg",
+            Icon::Bookmarks => "brwsr/bookmarks.svg",
+            Icon::History => "brwsr/history.svg",
+            Icon::Bookmark => "brwsr/bookmark.svg",
+            Icon::BookmarkFilled => "brwsr/bookmark-filled.svg",
+            Icon::Sound => "brwsr/sound.svg",
+            Icon::NoFavicon => "brwsr/no-favicon.svg",
         }
     }
 }
@@ -95,47 +95,47 @@ pub struct Assets;
 
 const ICONS: &[(&str, &[u8])] = &[
     (
-        "browser/back.svg",
+        "brwsr/back.svg",
         include_bytes!("../assets/icons/back.svg"),
     ),
     (
-        "browser/forward.svg",
+        "brwsr/forward.svg",
         include_bytes!("../assets/icons/forward.svg"),
     ),
     (
-        "browser/reload.svg",
+        "brwsr/reload.svg",
         include_bytes!("../assets/icons/reload.svg"),
     ),
     (
-        "browser/close.svg",
+        "brwsr/close.svg",
         include_bytes!("../assets/icons/close.svg"),
     ),
     (
-        "browser/new-tab.svg",
+        "brwsr/new-tab.svg",
         include_bytes!("../assets/icons/new-tab.svg"),
     ),
     (
-        "browser/bookmarks.svg",
+        "brwsr/bookmarks.svg",
         include_bytes!("../assets/icons/bookmarks.svg"),
     ),
     (
-        "browser/history.svg",
+        "brwsr/history.svg",
         include_bytes!("../assets/icons/history.svg"),
     ),
     (
-        "browser/bookmark.svg",
+        "brwsr/bookmark.svg",
         include_bytes!("../assets/icons/bookmark.svg"),
     ),
     (
-        "browser/sound.svg",
+        "brwsr/sound.svg",
         include_bytes!("../assets/icons/sound.svg"),
     ),
     (
-        "browser/no-favicon.svg",
+        "brwsr/no-favicon.svg",
         include_bytes!("../assets/icons/no-favicon.svg"),
     ),
     (
-        "browser/bookmark-filled.svg",
+        "brwsr/bookmark-filled.svg",
         include_bytes!("../assets/icons/bookmark-filled.svg"),
     ),
 ];

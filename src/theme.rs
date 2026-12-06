@@ -401,7 +401,7 @@ mod tests {
     /// the new `theme/` in place, and `omarchy font set`.
     #[test]
     fn notices_theme_and_font_changes() {
-        let root = std::env::temp_dir().join(format!("browser-theme-watch-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("brwsr-theme-watch-{}", std::process::id()));
         let (current, fontconfig) = (root.join("current"), root.join("fontconfig"));
         fs::create_dir_all(current.join("theme")).unwrap();
         fs::create_dir_all(&fontconfig).unwrap();

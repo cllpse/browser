@@ -22,7 +22,7 @@ use cef::*;
 use std::collections::HashSet;
 
 /// Starts the page script's messages on the console.
-const MARKER: &str = "\u{1}browser-audio:";
+const MARKER: &str = "\u{1}brwsr-audio:";
 
 /// How long a frame stays audible after its sound stops, in milliseconds.
 const LINGER: u32 = 1500;

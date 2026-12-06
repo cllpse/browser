@@ -843,6 +843,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "brwsr"
+version = "0.3.0"
+dependencies = [
+ "adblock",
+ "ash",
+ "base64 0.22.1",
+ "cef",
+ "futures",
+ "gpui-kit",
+ "gpui-pre-wgpu",
+ "image",
+ "libc",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "toml 1.2.3+spec-1.1.0",
+ "ureq",
+ "url",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "zip",
+]
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1136,32 +1162,6 @@ name = "clap_lex"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
-
-[[package]]
-name = "cllpse-browser"
-version = "0.2.0"
-dependencies = [
- "adblock",
- "ash",
- "base64 0.22.1",
- "cef",
- "futures",
- "gpui-kit",
- "gpui-pre-wgpu",
- "image",
- "libc",
- "raw-window-handle",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "toml 1.2.3+spec-1.1.0",
- "ureq",
- "url",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols",
- "zip",
-]
 
 [[package]]
 name = "cmake"

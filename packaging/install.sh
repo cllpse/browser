@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Installs cllpse-browser for the current user from this folder, or updates an
+# Installs brwsr for the current user from this folder, or updates an
 # earlier install. No root needed.
 #
 #   ./install.sh              install or update
 #   ./install.sh --uninstall  remove it; your profile and cache stay
 #
-# The browser goes to ~/.local/lib/cllpse-browser, with a link in ~/.local/bin,
+# The browser goes to ~/.local/lib/brwsr, with a link in ~/.local/bin,
 # and the app launcher finds it through its .desktop entry and icon.
 set -euo pipefail
-name=cllpse-browser
+name=brwsr
 src=$(cd "$(dirname "$0")" && pwd)
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 app=$HOME/.local/lib/$name

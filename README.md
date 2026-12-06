@@ -1,4 +1,4 @@
-# cllpse-browser
+# brwsr
 
 This project is a simple browser written in Rust using GPUI and GPUI Kit, with Chromium (CEF) displaying web pages. It runs natively on Wayland, and is made for [Omarchy](https://omarchy.org).
 
@@ -6,14 +6,14 @@ Build and run it with `./run.sh [url or search]`.
 
 ## install
 
-It needs Omarchy on an x86-64 machine. Download `cllpse-browser-<version>-x86_64.tar.zst` from the [releases](https://github.com/cllpse/cllpse-browser/releases), then:
+It needs Omarchy on an x86-64 machine. Download `brwsr-<version>-x86_64.tar.zst` from the [releases](https://github.com/cllpse/brwsr/releases), then:
 
 ```sh
-tar -xf cllpse-browser-0.2.0-x86_64.tar.zst
-cllpse-browser-0.2.0-x86_64/install.sh
+tar -xf brwsr-0.3.0-x86_64.tar.zst
+brwsr-0.3.0-x86_64/install.sh
 ```
 
-It installs for your user, without root: the browser goes to `~/.local/lib/cllpse-browser`, with `cllpse-browser` in `~/.local/bin`, and the app launcher lists it. Installing a newer release the same way updates it; `install.sh --uninstall` removes it. Your profile (`~/.local/share/cllpse-browser`) stays either way.
+It installs for your user, without root: the browser goes to `~/.local/lib/brwsr`, with `brwsr` in `~/.local/bin`, and the app launcher lists it. Installing a newer release the same way updates it; `install.sh --uninstall` removes it. Your profile (`~/.local/share/brwsr`) stays either way.
 
 Known limits:
 
@@ -22,7 +22,7 @@ Known limits:
 
 ## releasing
 
-`./package.sh` builds `dist/cllpse-browser-<version>-x86_64.tar.zst` (and its `.sha256`): the browser and the CEF runtime it runs on, both stripped of debug symbols, its `.desktop` entry and icon, license notices, and `install.sh` (`packaging/`). The version comes from `Cargo.toml`.
+`./package.sh` builds `dist/brwsr-<version>-x86_64.tar.zst` (and its `.sha256`): the browser and the CEF runtime it runs on, both stripped of debug symbols, its `.desktop` entry and icon, license notices, and `install.sh` (`packaging/`). The version comes from `Cargo.toml`.
 
 ## license
 
@@ -94,7 +94,7 @@ Pages are drawn at 150% zoom, as Chrome's default zoom set to 150%: the browser 
 
 ## history and bookmarks
 
-Pages visited are kept in `~/.local/share/cllpse-browser/history.json` (one row per address, up to 10,000), bookmarks in `bookmarks.json`. The toolbar's Bookmarks and History buttons show them as tables at `browser://bookmarks` and `browser://history` (`src/pages.rs`):
+Pages visited are kept in `~/.local/share/brwsr/history.json` (one row per address, up to 10,000), bookmarks in `bookmarks.json`. The toolbar's Bookmarks and History buttons show them as tables at `brwsr://bookmarks` and `brwsr://history` (`src/pages.rs`):
 
 - History has each page's title, address, site, number of visits, and first and last visit; bookmarks have the title, address, site, when it was added, and its last visit and visits from history.
 - They use the toolbar's font (the system's) at the tabs' text size, zoomed to 150% like every page.
@@ -106,9 +106,9 @@ Ads and trackers are blocked with Brave's [adblock-rust](https://github.com/brav
 
 - Requests a filter blocks are cancelled before they go out, including service workers' requests. Page navigations are never blocked, but filters that strip tracking parameters still apply to them.
 - Elements are hidden by site-specific rules when a page starts loading. Generic rules (`##.ad-banner`) are applied as matching classes and ids appear on the page.
-- The lists are downloaded to `~/.cache/cllpse-browser/adblock` on first start, and again when they say they expire. Until they're loaded, nothing is blocked. The engine built from them is saved there too, so later starts load it in a few milliseconds.
+- The lists are downloaded to `~/.cache/brwsr/adblock` on first start, and again when they say they expire. Until they're loaded, nothing is blocked. The engine built from them is saved there too, so later starts load it in a few milliseconds.
 - Not yet: scriptlets (`##+js(...)`, which uBlock Origin uses against anti-adblock and video ads) and `$redirect` resources, procedural filters such as `:has-text()`, and turning blocking off for a site.
-- `BROWSER_NO_ADBLOCK=1 ./run.sh` turns it off.
+- `BRWSR_NO_ADBLOCK=1 ./run.sh` turns it off.
 
 The lists are downloaded, not shipped with the browser; they have their own licences (GPLv3 for uBlock Origin's, GPLv3 or CC BY-SA for EasyList's).
 
@@ -116,18 +116,18 @@ The lists are downloaded, not shipped with the browser; they have their own lice
 
 [Proton Pass](https://chromewebstore.google.com/detail/proton-pass-free-password/ghmbeldphafepmbegfdlkpapadhbakde) is installed from the Chrome Web Store on first start, and updated from there. See `src/extensions.rs`.
 
-- It's downloaded in the background to `~/.local/share/cllpse-browser/extensions`, and loaded from the next start on: Chromium loads extensions only as it starts. Updates are checked daily, and come into use the same way.
+- It's downloaded in the background to `~/.local/share/brwsr/extensions`, and loaded from the next start on: Chromium loads extensions only as it starts. Updates are checked daily, and come into use the same way.
 - The package is unpacked with its public key added to the manifest, so the extension keeps its Web Store ID.
 - In pages, its autofill works: it marks login fields and fills them in.
 - To sign in, click Proton Pass's icon in a login field and choose "Enable Proton Pass by connecting your Proton account". Proton's sign-in page opens in a new tab, and hands the session back to the extension, which keeps it after the tab is closed.
 - Our tabs aren't Chrome tabs, so the extension can't open its own pages, and there's no toolbar popup. Its pages load a small script first (`src/extensions/tabs.js`) that opens web pages it asks Chrome for (`chrome.tabs.create`) in a tab of ours instead.
-- `BROWSER_NO_EXTENSIONS=1 ./run.sh` turns it off.
+- `BRWSR_NO_EXTENSIONS=1 ./run.sh` turns it off.
 
 ## debugging
 
-- `BROWSER_DEBUG_KEYS=1 ./run.sh` prints each shortcut the window receives (keys pressed with Ctrl, Alt or Super; never plain typing) and the action it triggered, to find out why a shortcut doesn't fire.
+- `BRWSR_DEBUG_KEYS=1 ./run.sh` prints each shortcut the window receives (keys pressed with Ctrl, Alt or Super; never plain typing) and the action it triggered, to find out why a shortcut doesn't fire.
 
 ## measuring performance
 
-- `BROWSER_PROFILE=1 ./run.sh` prints once a second where the main thread's time went: CEF's work, frame imports and GPUI. It also shows how CEF schedules its work and how Chromium reuses its frame buffers.
+- `BRWSR_PROFILE=1 ./run.sh` prints once a second where the main thread's time went: CEF's work, frame imports and GPUI. It also shows how CEF schedules its work and how Chromium reuses its frame buffers.
 - `bench/probe.py` launches this browser or Chrome on a test page that idles, scrolls and idles again. It reports CPU, GPU time and memory per process, plus Hyprland and Xwayland. For example: `cargo build --release && bench/probe.py mine ours --fullscreen`, then `bench/probe.py chrome chrome --fullscreen` to compare.

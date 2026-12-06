@@ -1,4 +1,4 @@
-//! `BROWSER_PROFILE=1`: once a second, prints where the main thread's CPU
+//! `BRWSR_PROFILE=1`: once a second, prints where the main thread's CPU
 //! time went (CEF's work vs. importing frames vs. GPUI) and how CEF's pump
 //! requests and frame buffers behave, to stderr.
 
@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-static ENABLED: LazyLock<bool> = LazyLock::new(|| std::env::var_os("BROWSER_PROFILE").is_some());
+static ENABLED: LazyLock<bool> = LazyLock::new(|| std::env::var_os("BRWSR_PROFILE").is_some());
 
 fn enabled() -> bool {
     *ENABLED
@@ -20,7 +20,7 @@ pub enum Counter {
     Pump,
     /// Wrapping CEF's dmabuf as a texture.
     Import,
-    /// Recording and submitting a frame copy (`BROWSER_COPY_FRAMES`).
+    /// Recording and submitting a frame copy (`BRWSR_COPY_FRAMES`).
     Submit,
     /// Web view renders (count only).
     Render,

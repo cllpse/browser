@@ -14,7 +14,7 @@
 //!   ids that appear on the page, through the console ([`on_console_message`]),
 //!   and hides those that generic rules name (`##.ad-banner`).
 //!
-//! The lists are downloaded to `$XDG_CACHE_HOME/cllpse-browser/adblock`, and again
+//! The lists are downloaded to `$XDG_CACHE_HOME/brwsr/adblock`, and again
 //! when they say they expire. The engine built from them is saved there too,
 //! so starting doesn't parse them again. Until it's loaded (on the very first
 //! start: until the lists are downloaded), nothing is blocked.
@@ -23,7 +23,7 @@
 //! which need uBlock Origin's resource files; procedural filters other than
 //! plain CSS selectors (`:has-text(...)`, ...); turning blocking off per site.
 //!
-//! `BROWSER_NO_ADBLOCK=1` turns it all off.
+//! `BRWSR_NO_ADBLOCK=1` turns it all off.
 
 use ::adblock::{
     Engine, FilterSet,
@@ -97,7 +97,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long a list that doesn't say (`! Expires: ...`) stays current.
 const DEFAULT_EXPIRY: Duration = Duration::from_secs(4 * 24 * 60 * 60);
 /// Starts the page script's messages on the console.
-const MARKER: &str = "\u{1}browser-adblock:";
+const MARKER: &str = "\u{1}brwsr-adblock:";
 
 /// The engine in use; replaced whole when the lists change.
 static ENGINE: RwLock<Option<Arc<Engine>>> = RwLock::new(None);
@@ -107,11 +107,11 @@ fn engine() -> Option<Arc<Engine>> {
 }
 
 fn enabled() -> bool {
-    std::env::var_os("BROWSER_NO_ADBLOCK").is_none()
+    std::env::var_os("BRWSR_NO_ADBLOCK").is_none()
 }
 
 fn debug() -> bool {
-    std::env::var_os("BROWSER_DEBUG").is_some()
+    std::env::var_os("BRWSR_DEBUG").is_some()
 }
 
 /// Loads the saved engine, then keeps the lists (and the engine) up to date,
@@ -156,7 +156,7 @@ fn install(engine: Engine) {
     }
 }
 
-/// `$XDG_CACHE_HOME/cllpse-browser/adblock`, or `~/.cache/cllpse-browser/adblock`.
+/// `$XDG_CACHE_HOME/brwsr/adblock`, or `~/.cache/brwsr/adblock`.
 fn cache_dir() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -744,7 +744,7 @@ mod tests {
     #[test]
     #[ignore]
     fn real_lists_block_common_ads() {
-        let dir = std::env::temp_dir().join(format!("browser-adblock-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("brwsr-adblock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(refresh_lists(&dir));
         let started = Instant::now();

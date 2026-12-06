@@ -13,5 +13,5 @@ for f in "$cef_dir"/*; do
   case "$(basename "$f")" in include|cmake|libcef_dll|tests|CMakeLists.txt|*.txt|*.md|*.html|archive.json) continue ;; esac
   ln -sfn "$(realpath "$f")" "$bundle/$(basename "$f")"
 done
-cp "target/$profile/cllpse-browser" "$bundle/cllpse-browser"
-exec "$bundle/cllpse-browser" "$@"
+cp "target/$profile/brwsr" "$bundle/brwsr"
+exec "$bundle/brwsr" "$@"

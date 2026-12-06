@@ -59,7 +59,7 @@ def license_files(package):
 def main():
     cef_dir = pathlib.Path(sys.argv[1])
     out = []
-    out.append("cllpse-browser includes the third-party software listed here.\n")
+    out.append("brwsr includes the third-party software listed here.\n")
     out.append("Chromium's notices, for the code in libcef.so, are in CREDITS.html.\n")
     out.append("\n" + "=" * 78 + "\nChromium Embedded Framework (CEF)\n" + "=" * 78 + "\n\n")
     out.append(cef_license(cef_dir) + "\n")

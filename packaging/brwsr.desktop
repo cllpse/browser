@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=cllpse-browser
+Name=brwsr
 GenericName=Web Browser
 Comment=Browse the web
 Exec=@BIN@ %U
-Icon=cllpse-browser
-StartupWMClass=cllpse-browser
+Icon=brwsr
+StartupWMClass=brwsr
 StartupNotify=true
 Terminal=false
 Categories=Network;WebBrowser;

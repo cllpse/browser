@@ -107,8 +107,8 @@ wrap_app! {
             // X11 (XWayland) works. Only buffer allocation goes through X11:
             // our window is native Wayland.
             switch("ozone-platform", Some("x11"));
-            // Extra switches for experiments: BROWSER_CEF_SWITCHES="a b=c".
-            if let Ok(extra) = std::env::var("BROWSER_CEF_SWITCHES") {
+            // Extra switches for experiments: BRWSR_CEF_SWITCHES="a b=c".
+            if let Ok(extra) = std::env::var("BRWSR_CEF_SWITCHES") {
                 for item in extra.split_whitespace() {
                     match item.split_once('=') {
                         Some((name, value)) => switch(name, Some(value)),
@@ -173,8 +173,8 @@ pub fn initialize(args: &args::Args) -> mpsc::UnboundedReceiver<i64> {
     let root = data_dir();
     let settings = Settings {
         // Chromium's sandbox needs a setuid helper or unprivileged user
-        // namespaces. BROWSER_NO_SANDBOX=1 turns it off if neither works.
-        no_sandbox: std::env::var_os("BROWSER_NO_SANDBOX").is_some() as _,
+        // namespaces. BRWSR_NO_SANDBOX=1 turns it off if neither works.
+        no_sandbox: std::env::var_os("BRWSR_NO_SANDBOX").is_some() as _,
         windowless_rendering_enabled: 1,
         external_message_pump: 1,
         root_cache_path: root.to_string_lossy().as_ref().into(),
@@ -255,7 +255,7 @@ pub fn shutdown() {
     cef::shutdown();
 }
 
-/// `$XDG_DATA_HOME/cllpse-browser`, or `~/.local/share/cllpse-browser`.
+/// `$XDG_DATA_HOME/brwsr`, or `~/.local/share/brwsr`.
 pub fn data_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)

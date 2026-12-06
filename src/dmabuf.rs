@@ -7,14 +7,14 @@
 //!   Without this the right/bottom edge blocks show garbage.
 //! - Chromium renders into a small pool of buffers (5 at 4K here) and reuses
 //!   a buffer only several frames after handing it to us (3 at the soonest,
-//!   measured with `BROWSER_PROFILE=1`). Each buffer is imported once
+//!   measured with `BRWSR_PROFILE=1`). Each buffer is imported once
 //!   (recognized by its dmabuf inode), and GPUI draws the newest one directly
 //!   at the next vsync, without a copy. The buffers are implicitly
 //!   synchronized (GBM allocations on amdgpu): the kernel makes our draw wait
 //!   for Chromium's write to the buffer, and Chromium's next write wait for
 //!   our draw. So a draw always sees a complete frame, at worst a newer one
 //!   than announced.
-//! - `BROWSER_COPY_FRAMES=1` instead copies each frame (the region CEF
+//! - `BRWSR_COPY_FRAMES=1` instead copies each frame (the region CEF
 //!   reports changed) into a texture of our own, so nothing depends on how
 //!   soon Chromium reuses buffers. That costs a full-frame GPU pass and a
 //!   frame-sized texture per browser.
@@ -68,7 +68,7 @@ pub struct FrameTexture {
     /// Chromium's buffers, imported. All have the current size and format.
     imports: Vec<Import>,
     frames: u64,
-    /// With `BROWSER_COPY_FRAMES=1`: our own copy of the frame.
+    /// With `BRWSR_COPY_FRAMES=1`: our own copy of the frame.
     copy_target: Option<wgpu::Texture>,
     copy_frames: bool,
     /// Explicit modifier resolved for implicit-layout buffers, by
@@ -97,7 +97,7 @@ impl FrameTexture {
             imports: Vec::new(),
             frames: 0,
             copy_target: None,
-            copy_frames: std::env::var_os("BROWSER_COPY_FRAMES").is_some(),
+            copy_frames: std::env::var_os("BRWSR_COPY_FRAMES").is_some(),
             implicit_modifier: None,
         }
     }
@@ -426,7 +426,7 @@ impl FrameTexture {
                 .map(|(m, _)| m)
                 .ok_or_else(|| format!("no RADV modifier for swizzle mode {swizzle_mode}"))?
         };
-        if std::env::var_os("BROWSER_DEBUG").is_some() {
+        if std::env::var_os("BRWSR_DEBUG").is_some() {
             eprintln!(
                 "implicit layout {}x{}: amdgpu tiling_info={tiling:#x} (swizzle mode {swizzle_mode}) -> modifier {modifier:#018x}",
                 key.0, key.1

@@ -3,19 +3,19 @@
 //!
 //! Usage: `./run.sh [--start-fullscreen] [url or search]...`
 //!
-//!   BROWSER_CPU_FRAMES=1      take frames through the CPU instead of as GPU
+//!   BRWSR_CPU_FRAMES=1      take frames through the CPU instead of as GPU
 //!                             textures (slower; for comparison/debugging)
-//!   BROWSER_NO_SANDBOX=1      turn Chromium's sandbox off
-//!   BROWSER_NO_ADBLOCK=1      don't block ads and trackers (see adblock.rs)
-//!   BROWSER_NO_EXTENSIONS=1   don't install or load extensions (see
+//!   BRWSR_NO_SANDBOX=1      turn Chromium's sandbox off
+//!   BRWSR_NO_ADBLOCK=1      don't block ads and trackers (see adblock.rs)
+//!   BRWSR_NO_EXTENSIONS=1   don't install or load extensions (see
 //!                             extensions.rs)
-//!   BROWSER_CEF_SWITCHES=".." extra Chromium switches
-//!   BROWSER_COPY_FRAMES=1     copy each GPU frame instead of drawing
+//!   BRWSR_CEF_SWITCHES=".." extra Chromium switches
+//!   BRWSR_COPY_FRAMES=1     copy each GPU frame instead of drawing
 //!                             Chromium's buffer directly (see dmabuf.rs)
-//!   BROWSER_NO_SUBSURFACE=1   draw pages through GPUI instead of handing
+//!   BRWSR_NO_SUBSURFACE=1   draw pages through GPUI instead of handing
 //!                             frames to the compositor (see subsurface.rs)
-//!   BROWSER_DEBUG=1           log how GPU frames are imported and shown
-//!   BROWSER_PROFILE=1         print main-thread timing once a second
+//!   BRWSR_DEBUG=1           log how GPU frames are imported and shown
+//!   BRWSR_PROFILE=1         print main-thread timing once a second
 
 mod adblock;
 mod audio;

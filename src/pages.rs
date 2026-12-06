@@ -1,4 +1,4 @@
-//! The browser's own pages, at browser://history and browser://bookmarks:
+//! The browser's own pages, at brwsr://history and brwsr://bookmarks:
 //! tables of what `library.rs` keeps, whose rows can be selected (several
 //! at once), opened and deleted.
 //!
@@ -11,9 +11,9 @@ use crate::library::{self, Library};
 use cef::{wrapper::stream_resource_handler::StreamResourceHandler, *};
 use std::{fmt::Write as _, sync::Mutex};
 
-pub const SCHEME: &str = "browser";
-pub const HISTORY_URL: &str = "browser://history/";
-pub const BOOKMARKS_URL: &str = "browser://bookmarks/";
+pub const SCHEME: &str = "brwsr";
+pub const HISTORY_URL: &str = "brwsr://history/";
+pub const BOOKMARKS_URL: &str = "brwsr://bookmarks/";
 
 /// The pages' font: the toolbar's family and text size.
 static FONT: Mutex<Option<(String, f32)>> = Mutex::new(None);

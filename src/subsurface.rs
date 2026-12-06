@@ -160,7 +160,7 @@ impl Globals {
             return;
         };
         if let Err(error) = queue.dispatch_pending(&mut registry) {
-            eprintln!("browser: wayland dispatch: {error}");
+            eprintln!("brwsr: wayland dispatch: {error}");
         }
     }
 
@@ -386,9 +386,9 @@ impl PageSurface {
         let registry = self.globals.registry.borrow();
         let dmabuf = registry.dmabuf.as_ref()?;
         if !registry.modifiers.contains(&(frame.format, frame.modifier)) {
-            if std::env::var_os("BROWSER_DEBUG").is_some() {
+            if std::env::var_os("BRWSR_DEBUG").is_some() {
                 eprintln!(
-                    "browser: compositor can't import format {:#x} modifier {:#018x}; GPUI draws the page",
+                    "brwsr: compositor can't import format {:#x} modifier {:#018x}; GPUI draws the page",
                     frame.format, frame.modifier
                 );
             }
@@ -538,9 +538,9 @@ impl Dispatch<WlCallback, Sync> for Registry {
             }
             Sync::Bound => {
                 state.ready = true;
-                if std::env::var_os("BROWSER_DEBUG").is_some() {
+                if std::env::var_os("BRWSR_DEBUG").is_some() {
                     eprintln!(
-                        "browser: subsurfaces ready; compositor imports {} dmabuf format/modifier pairs",
+                        "brwsr: subsurfaces ready; compositor imports {} dmabuf format/modifier pairs",
                         state.modifiers.len()
                     );
                 }
@@ -582,7 +582,7 @@ impl Dispatch<ZwpLinuxBufferParamsV1, ()> for Registry {
         _: &QueueHandle<Self>,
     ) {
         if let zwp_linux_buffer_params_v1::Event::Failed = event {
-            eprintln!("browser: the compositor couldn't import a frame buffer");
+            eprintln!("brwsr: the compositor couldn't import a frame buffer");
         }
     }
 }
